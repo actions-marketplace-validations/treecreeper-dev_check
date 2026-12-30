@@ -53,7 +53,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "1.2.1"   # the same as the plugin's; action/package.sh stops if they differ
+__version__ = "1.2.2"   # the same as the plugin's; action/package.sh stops if they differ
 
 # Antigravity keeps a workspace's skills in .agents/skills (.agent/skills before that) and its servers in
 # .agents/mcp_config.json; for a user, both sit under ~/.gemini/config, with plugins in a folder each beside them.

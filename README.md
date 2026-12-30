@@ -183,6 +183,31 @@ when a session starts and stays quiet unless something is flagged.
 It also has a skill that tells Claude to look a component up in the record before installing it, and it includes the local
 MCP server described below.
 
+## In Gemini CLI
+
+This repository is also a Gemini CLI extension. It needs `python3` on the path. Install it, then sign in once:
+
+```bash
+gemini extensions install https://github.com/treecreeper-dev/check
+python3 ~/.gemini/extensions/treecreeper/treecreeper.py login
+```
+
+It adds the local MCP server described below, and `/treecreeper:check`, which checks the open project and what is set up
+for your own account.
+
+## In Codex
+
+The plugin in [`codex/`](https://github.com/treecreeper-dev/check/tree/main/codex) has the local MCP server and a skill
+that tells Codex to look a component up in the record before installing it.
+
+```bash
+codex plugin marketplace add treecreeper-dev/check
+codex plugin add treecreeper@treecreeper
+```
+
+It needs `python3` on the path. Sign in once with the `treecreeper login` command in the next section. The check does not
+read MCP servers set up in Codex's own `config.toml`.
+
 ## MCP server
 
 `treecreeper mcp` runs the check as an MCP server on your own machine, so an agent can call it as a tool. It speaks MCP
@@ -190,6 +215,8 @@ over standard input and output.
 
 The [Claude Code plugin](#in-claude-code) includes this server. Install the plugin and run `/treecreeper:login`, and there is
 nothing else to set up. If you added the server by hand before, remove that copy with `claude mcp remove treecreeper`.
+
+The [Gemini CLI extension](#in-gemini-cli) and the [Codex plugin](#in-codex) include it too.
 
 For other clients, or Claude Code without the plugin, set it up by hand.
 [uv](https://docs.astral.sh/uv/) needs to be installed for the commands below. Sign in once first:
