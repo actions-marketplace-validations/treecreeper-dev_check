@@ -150,16 +150,34 @@ A company that would rather not use GitHub accounts can ask for a company key by
 machine then runs `python3 treecreeper.py login --key` once, and we keep the daily counts for the key and nothing about the
 person or the machine.
 
+### Run it with uvx or pipx
+
+The repository is also a Python package, so either of these runs the check without downloading a file by hand.
+Nothing else is installed.
+
+```bash
+uvx --from git+https://github.com/treecreeper-dev/check@v1 treecreeper check --user
+```
+
+```bash
+pipx run --spec git+https://github.com/treecreeper-dev/check@v1 treecreeper check --user
+```
+
+The command is then `treecreeper` wherever this page says `python3 treecreeper.py`, so you sign in with
+`treecreeper login`.
+
 ## In Claude Code
 
-The plugin in [`plugin/`](plugin) runs the same check when a session starts and stays quiet unless something is
-flagged.
+The plugin in [`plugin/`](https://github.com/treecreeper-dev/check/tree/main/plugin) runs the same check
+when a session starts and stays quiet unless something is flagged.
 
 ```text
 /plugin marketplace add treecreeper-dev/check
 /plugin install treecreeper@treecreeper
 /treecreeper:login
 ```
+
+It also has a skill that tells Claude to look a component up in the record before installing it.
 
 ## For an organisation
 

@@ -26,6 +26,9 @@ If the record cannot be reached, the session starts as normal. The check never s
 
 `/treecreeper:check` runs the full check on demand and prints every component, not only the flagged ones.
 
+The `check-before-install` skill tells Claude to look up an MCP server, skill, plugin or package in the record before it
+is installed, and to report what the record says. A component with no history is unknown, not safe.
+
 Everything it runs is in two Python files in this folder, `treecreeper.py` and `treecreeper_rules.py`. They use the
 standard library only and install nothing. One hook runs when a session starts or resumes, the other before each MCP
 tool call. The second reads a file saved by the first and sends nothing.
@@ -36,6 +39,7 @@ tool call. The second reads a file saved by the first and sends nothing.
 - `/treecreeper:check` lists what this project and your own account have set up, flagged components first.
 - "Has any skill or MCP server here changed since we approved it?" runs the same check and compares the result with
   the project's `treecreeper.lock.json`, if it has one.
+- "Look up this MCP server before we add it" uses the skill.
 
 ## What is sent
 

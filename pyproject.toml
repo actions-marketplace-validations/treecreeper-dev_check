@@ -1,0 +1,30 @@
+# Builds the PyPI package "treecreeper" from the public repository, treecreeper-dev/check. action/package.sh copies
+# this file to that repository's root, beside treecreeper.py and treecreeper_rules.py.
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "treecreeper"
+dynamic = ["version"]
+description = "Checks a project's agent skills, plugins and MCP servers against the Treecreeper record of how they have changed."
+readme = "README.md"
+requires-python = ">=3.8"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Treecreeper", email = "hello@treecreeper.dev"}]
+dependencies = []
+
+[project.urls]
+Homepage = "https://treecreeper.dev"
+Repository = "https://github.com/treecreeper-dev/check"
+
+[project.scripts]
+treecreeper = "treecreeper:main"
+
+[tool.setuptools]
+# Both files: the client looks for the rules beside itself.
+py-modules = ["treecreeper", "treecreeper_rules"]
+
+[tool.setuptools.dynamic]
+version = {attr = "treecreeper.__version__"}

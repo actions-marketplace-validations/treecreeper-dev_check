@@ -27,7 +27,7 @@ the check until an approval in it names them. Without one they are shown as a wa
 Exit code: 0 nothing to act on; 1 something is flagged, changed since approval, not approved (with a lock
 file) or has risky patterns the lock file does not approve; 2 the check could not run. --strict also fails on unknown, modified, behind and
 unreviewed items, and on risky patterns when there is no lock file.
-Standard library only; Python 3.9 or later.
+Standard library only; Python 3.8 or later.
 """
 import argparse
 import datetime
@@ -45,6 +45,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+__version__ = "1.1.6"   # the same as the plugin's; action/package.sh stops if they differ
 
 SKILL_ROOTS = [".claude/skills", ".agents/skills", ".cursor/skills", ".codex/skills", ".github/skills",
                ".opencode/skills", ".gemini/skills", "skills"]
