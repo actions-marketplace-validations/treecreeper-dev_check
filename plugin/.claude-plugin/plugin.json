@@ -1,8 +1,12 @@
 {
   "name": "treecreeper",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "description": "Checks the skills, plugins and MCP servers in each session against Treecreeper's record of how they have changed, and warns when one is flagged.",
-  "author": {"name": "Treecreeper", "url": "https://treecreeper.dev"},
+  "author": {
+    "name": "Treecreeper",
+    "url": "https://treecreeper.dev"
+  },
   "homepage": "https://treecreeper.dev",
-  "repository": "https://github.com/treecreeper-dev/check"
+  "repository": "https://github.com/treecreeper-dev/check",
+  "license": "MIT"
 }
