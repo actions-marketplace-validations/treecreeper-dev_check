@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.treecreeper/treecreeper",
+  "title": "Treecreeper",
+  "description": "Change history of public agent skills and MCP servers, and a check of the ones your project uses",
+  "version": "1.2.0",
+  "websiteUrl": "https://treecreeper.dev",
+  "repository": {
+    "url": "https://github.com/treecreeper-dev/check",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://treecreeper.dev/brand/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.treecreeper.dev/mcp"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "treecreeper",
+      "version": "1.2.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

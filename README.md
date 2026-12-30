@@ -182,6 +182,87 @@ when a session starts and stays quiet unless something is flagged.
 
 It also has a skill that tells Claude to look a component up in the record before installing it.
 
+## MCP server
+
+`treecreeper mcp` runs the check as an MCP server on your own machine, so an agent can call it as a tool. It speaks MCP
+over standard input and output. [uv](https://docs.astral.sh/uv/) needs to be installed for the commands below.
+
+Sign in once first:
+
+```bash
+uvx --from git+https://github.com/treecreeper-dev/check treecreeper login
+```
+
+In Claude Code:
+
+```bash
+claude mcp add treecreeper -- uvx --from git+https://github.com/treecreeper-dev/check treecreeper mcp
+```
+
+Or in a project's `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "treecreeper": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/treecreeper-dev/check", "treecreeper", "mcp"]
+    }
+  }
+}
+```
+
+Other clients that read an `mcpServers` block take this:
+
+```json
+{
+  "mcpServers": {
+    "treecreeper": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/treecreeper-dev/check", "treecreeper", "mcp"]
+    }
+  }
+}
+```
+
+It has two tools:
+
+| Tool | What it does |
+| --- | --- |
+| `check_project` | Checks a project folder, like `treecreeper check`. It lists what is flagged, what changed since it was approved and what is new. With `include_user_setup` it also covers what is set up for your account, like `--user`. |
+| `lookup_component` | Shows what the record holds on one skill, remote MCP server, npm package or PyPI package. A skill or server comes with its dated history. |
+
+Both tools only read. They cannot approve a change, write the lock file or sign in. They send what the check sends, listed
+under [What is sent](#what-is-sent), and never report to an organisation's view. They do not wait for a component the
+record is reading for the first time. The answer says so, and you can ask again in a minute.
+
+A component with no flag is not proven safe. The record can miss things.
+
+### Hosted endpoint
+
+The change history on the [public lookup pages](https://treecreeper.dev/lookup) is also an MCP server at
+`https://api.treecreeper.dev/mcp`. It needs no sign-in and nothing installed, and it reads no files on your machine.
+
+In Claude Code:
+
+```bash
+claude mcp add --transport http treecreeper-record https://api.treecreeper.dev/mcp
+```
+
+Other clients take the address as a Streamable HTTP server.
+
+| Tool | What it does |
+| --- | --- |
+| `search_record` | Finds skills and MCP servers in the record by part of a name, a repository or an address. |
+| `skill_history` | Shows when a skill in a public GitHub repository was first recorded and which files changed on which date. |
+| `server_history` | Shows when a server in the official MCP registry was checked, the tool names it returned and what changed. |
+
+It shows what the public pages show: dates, file names, tool names and what changed. It does not check your project and
+has no security review in it. For those, use `treecreeper mcp` above.
+
+<!-- mcp-name: dev.treecreeper/treecreeper -->
+
 ## For an organisation
 
 Organisation views are by request for now. A GitHub admin of the organisation signs in and asks for one:
