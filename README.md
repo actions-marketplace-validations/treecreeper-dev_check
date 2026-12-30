@@ -98,6 +98,10 @@ Flagged components are left out of the lock file, so they keep failing until you
 - GitHub's identity token for the run, which names the repository. We keep the name of a public repository. For a
   private one we keep only GitHub's number for it.
 
+If an admin has turned on the view for the account that owns the repository, we also keep the repository's name and
+the list above, so the view can show what the organisation runs. A list that stops arriving is deleted after 30
+days. Otherwise nothing about a run is kept beyond a count.
+
 File contents, tokens, headers, environment variables and prompts are never sent. The whole check is the two Python
 files in this repository, and they use the standard library only.
 
