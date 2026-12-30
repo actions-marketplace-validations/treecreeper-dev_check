@@ -46,10 +46,13 @@ repository.
 
 ## What it looks at
 
-- Skill folders in `.claude/skills`, `.agents/skills`, `.cursor/skills`, `.codex/skills`, `.github/skills`,
-  `.opencode/skills`, `.gemini/skills` and `skills`.
+- Skill folders in `.claude/skills`, `.agents/skills`, `.agent/skills`, `.cursor/skills`, `.codex/skills`,
+  `.github/skills`, `.opencode/skills`, `.gemini/skills` and `skills`.
 - Remote MCP servers named in `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`,
-  `.gemini/settings.json`, `.claude/settings.json` and `.claude/settings.local.json`.
+  `.agents/mcp_config.json`, `.gemini/settings.json`, `.claude/settings.json` and `.claude/settings.local.json`.
+- That covers Claude Code, Cursor, VS Code, Codex, OpenCode, Gemini CLI and Antigravity. On your own machine,
+  `--user` adds what is set up for your account, such as Antigravity's `~/.gemini/config/mcp_config.json`, its
+  `~/.gemini/config/skills` and its installed plugins.
 - Servers started with `npx`, `uvx`, `pipx run` and the like. The check works out which npm or PyPI package the
   command runs and looks that up: new versions, a new install script, a changed publisher, a known-malicious
   listing.

@@ -32,6 +32,7 @@ Standard library only; Python 3.8 or later.
 import argparse
 import datetime
 import getpass
+import glob
 import hashlib
 import http.client
 import importlib.util
@@ -46,14 +47,21 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "1.1.6"   # the same as the plugin's; action/package.sh stops if they differ
+__version__ = "1.1.7"   # the same as the plugin's; action/package.sh stops if they differ
 
-SKILL_ROOTS = [".claude/skills", ".agents/skills", ".cursor/skills", ".codex/skills", ".github/skills",
-               ".opencode/skills", ".gemini/skills", "skills"]
-MCP_FILES = [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".gemini/settings.json",
-             ".claude/settings.json", ".claude/settings.local.json"]
-USER_SKILL_ROOTS = ["~/.claude/skills", "~/.agents/skills", "~/.codex/skills", "~/.cursor/skills"]
+# Antigravity keeps a workspace's skills in .agents/skills (.agent/skills before that) and its servers in
+# .agents/mcp_config.json; for a user, both sit under ~/.gemini/config, with plugins in a folder each beside them.
+SKILL_ROOTS = [".claude/skills", ".agents/skills", ".agent/skills", ".cursor/skills", ".codex/skills",
+               ".github/skills", ".opencode/skills", ".gemini/skills", "skills"]
+MCP_FILES = [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".agents/mcp_config.json",
+             ".gemini/settings.json", ".claude/settings.json", ".claude/settings.local.json"]
+USER_SKILL_ROOTS = ["~/.claude/skills", "~/.agents/skills", "~/.codex/skills", "~/.cursor/skills",
+                    "~/.gemini/config/skills", "~/.gemini/skills", "~/.gemini/antigravity/skills",
+                    "~/.gemini/antigravity-cli/skills", "~/.gemini/config/plugins"]
+# A name with * in it stands for every file that matches: one mcp_config.json for each Antigravity plugin.
 USER_MCP_FILES = ["~/.claude.json", "~/.cursor/mcp.json", "~/.gemini/settings.json",
+                  "~/.gemini/config/mcp_config.json", "~/.gemini/antigravity/mcp_config.json",
+                  "~/.gemini/config/plugins/*/mcp_config.json",
                   "~/Library/Application Support/Claude/claude_desktop_config.json"]
 IGNORED = {".DS_Store", "Thumbs.db", ".git", "__pycache__", "node_modules", ".venv"}
 SETTINGS_FILES = [".claude/settings.json", ".claude/settings.local.json"]
@@ -362,8 +370,15 @@ def installed_plugins():
 
 def find_servers(base: str, files) -> list:
     found = {}
+    names = []
     for name in files:
-        path = os.path.expanduser(name) if name.startswith("~") else os.path.join(base, name)
+        if "*" in name:   # shown from "~", as the pattern is: the full path holds the username
+            home = os.path.expanduser("~")
+            names += [(("~" + m[len(home):]).replace(os.sep, "/") if m.startswith(home) else m, m)
+                      for m in sorted(glob.glob(os.path.expanduser(name)))]
+        else:
+            names.append((name, os.path.expanduser(name) if name.startswith("~") else os.path.join(base, name)))
+    for name, path in names:
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
