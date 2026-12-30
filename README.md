@@ -61,13 +61,18 @@ rules instead.
 
 ## Approving
 
-Without a lock file the check is mostly a report. It fails only when something is flagged.
+Without a lock file the check is mostly a report. It fails only when something is flagged: a second, closer model
+review judged it suspicious or malicious, or a package is on the OSV malicious list. A concern from the first automated
+pass alone shows as unreviewed.
 
 To pin what you have, run the workflow by hand (Actions, Agent components, Run workflow) with `approve` ticked.
 The run summary prints a `treecreeper.lock.json`. Commit it to the root of the repository. From then on the check
 also fails when a component differs from the lock file or a new one appears. Repeat this after you accept a change.
 
 Flagged components are left out of the lock file, so they keep failing until you remove or replace them.
+
+Deleting the lock file turns pattern failures into warnings, so review its removal like any other change to the check.
+A lock file that is damaged stops the check with an error.
 
 ## Inputs
 
@@ -91,18 +96,21 @@ Flagged components are left out of the lock file, so they keep failing until you
 
 ## What is sent
 
-- The path of each file inside a skill folder, and a hash of each of those files.
-- MCP server addresses, with query strings and credentials removed.
+- The name of each skill, its folder, the path of each file inside it, and a hash of each of those files.
+- MCP server addresses. Usernames, passwords and query strings are removed, and so are parts of the path that look
+  like a key: a UUID, a known key prefix such as `sk-` or `ghp_`, or 20 or more letters, digits, `-` and `_` with at
+  least one letter and one digit. A long name made of ordinary words is kept. A key in another form would be sent.
 - The name and version of an npm or PyPI package that a server runs. Not the rest of the command.
 - The names of enabled plugins and the marketplaces they come from.
 - GitHub's identity token for the run, which names the repository. We keep the name of a public repository. For a
   private one we keep only GitHub's number for it.
 
 If an admin has turned on the view for the account that owns the repository, we also keep the repository's name and
-the list above, so the view can show what the organisation runs. A list that stops arriving is deleted after 30
-days. Otherwise nothing about a run is kept beyond a count.
+the list above, so the view can show what the organisation runs. A scheduled job deletes a list that has not arrived
+for 30 days, and the lists and history in a view 30 days after its trial or plan ends. Otherwise nothing about a run is kept
+beyond a daily count of checks, components and flagged components.
 
-File contents, tokens, headers, environment variables and prompts are never sent. The whole check is the two Python
+File contents, headers, environment variables and prompts are never sent. The whole check is the two Python
 files in this repository, and they use the standard library only.
 
 ## Limits
@@ -132,7 +140,11 @@ python3 treecreeper.py check --user
 ```
 
 `login` shows a code to confirm on GitHub. It asks for nothing beyond your public profile, and what it saves is a
-Treecreeper token that can only look things up.
+Treecreeper token for looking things up and managing your account. We keep your GitHub username and account number, and for
+each day you use it a count of checks, components and flagged components. A folder in your home folder is named from
+`~`, so your computer's username is not sent.
+
+To delete your account and those counts, run `python3 treecreeper.py logout --delete-account`.
 
 ## In Claude Code
 
@@ -151,3 +163,11 @@ An admin of a GitHub organisation can turn it on with `python3 treecreeper.py or
 checks from its repositories, and from machines that set `TREECREEPER_REPORT_TO=<name>`, are gathered into one
 list of what the organisation's agents run, with a webhook alert when something in it is flagged or changes.
 `python3 treecreeper.py org <name> --open` shows it.
+
+A machine that reports also sends its name, which is kept with the person's GitHub username. To use the view or report
+from a machine, sign in with `python3 treecreeper.py login --org <name>`. GitHub's answer that you belong counts for 30
+days, then you run it again. Checks from repositories do not need this.
+
+An admin can turn the view off with `python3 treecreeper.py org <name> --disable`. That deletes its lists, history and
+webhook. We keep the organisation's GitHub number and the date its trial ends. Copies in backups are deleted after about
+a month.

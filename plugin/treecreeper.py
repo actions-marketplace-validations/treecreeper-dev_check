@@ -9,23 +9,28 @@ In a GitHub Actions job with `permissions: id-token: write` no token is needed: 
 it is. Anywhere else the token is read from TREECREEPER_TOKEN, or from the file ~/.config/treecreeper/token.
 
 Options: --api URL (or TREECREEPER_API; default https://api.treecreeper.dev), --json, --strict, --user, --lock FILE,
+--no-wait (do not wait for components the record is reading for the first time; the wait is a minute at most),
 --github (annotations, summary and outputs for a GitHub Actions run)
 
-What leaves this machine: file paths inside each skill folder with their git-style content hashes, and
-server addresses with sign-in details, query strings and fragments removed. File contents, environment
-values, headers and local commands are never sent.
+What leaves this machine: the names of skills and plugins, file paths inside each skill folder with their
+git-style content hashes, package names and versions, and server addresses with sign-in details, query strings,
+fragments and any part of the path that looks like a key removed. A folder in your home folder is named from "~",
+never by its full path. With --report-to, also this machine's name. File contents, environment values, headers and
+the rest of a local command are never sent.
 
 A skill that is not identical to a recorded version is also searched here, on this machine, with the same
-pattern rules the record uses (treecreeper_rules.py beside this script). Risky patterns fail the check until
-an approval in the lock file names them.
+pattern rules the record uses (treecreeper_rules.py beside this script). With a lock file, risky patterns fail
+the check until an approval in it names them. Without one they are shown as a warning.
 
 Exit code: 0 nothing to act on; 1 something is flagged, changed since approval, not approved (with a lock
-file) or has unapproved risky patterns; 2 the check could not run. --strict also fails on unknown, modified, behind and unreviewed items.
+file) or has risky patterns the lock file does not approve; 2 the check could not run. --strict also fails on unknown, modified, behind and
+unreviewed items, and on risky patterns when there is no lock file.
 Standard library only; Python 3.9 or later.
 """
 import argparse
 import datetime
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -108,7 +113,10 @@ def find_skills(base: str, roots) -> list:
             if os.path.isfile(os.path.join(folder, "SKILL.md")):
                 if real not in seen:  # the same skill is often linked into several tool folders
                     seen.add(real)
-                    shown = folder if root.startswith("~") else os.path.relpath(folder, base)
+                    # The id is sent, so a folder under home is named from "~": its full path holds the username.
+                    shown = os.path.relpath(folder, top if root.startswith("~") else base)
+                    if root.startswith("~"):
+                        shown = root if shown == "." else root + "/" + shown
                     found.append({"id": "skill:" + shown.replace(os.sep, "/"), "name": os.path.basename(real),
                                   "path": folder})
                 continue
@@ -124,13 +132,40 @@ def find_skills(base: str, roots) -> list:
     return sorted(found, key=lambda s: s["id"])
 
 
+REMOVED = "_removed_"   # stands in an address where a key was
+UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+LONG_KEY = re.compile(r"(?=[^A-Za-z]*[A-Za-z])(?=[^0-9]*[0-9])[A-Za-z0-9_-]{20,}={0,2}")
+KEY_PREFIX = re.compile(r"(?:sk|pk|rk|key)[-_].{4,}|(?:gh[oprsu]_|github_pat_|glpat-|xox[a-z]-|xapp-|hf_|npm_|tc[ufvk]_|AKIA|AIza|eyJ).+")
+
+
+def looks_like_key(segment: str) -> bool:
+    """Whether one part of an address's path looks like a credential: a UUID, a known key prefix, or 20 or more
+    letters, digits, - and _ with at least one letter and one digit, unless it reads as a name (readable_name)."""
+    text = urllib.parse.unquote(segment)
+    if UUID.fullmatch(text) or KEY_PREFIX.fullmatch(text):
+        return True
+    return bool(LONG_KEY.fullmatch(text)) and not readable_name(text)
+
+
+def readable_name(text: str) -> bool:
+    """Whether a long path part is a name such as soc2-type2-evidence-tracker-mcp: all lower case, two or more parts
+    joined by - or _, at least half of them plain words. A part of 12 or more characters with a digit in it could be a
+    key behind a word ("token-9f8e..."), so that is never a name."""
+    parts = re.split(r"[-_]", text)
+    words = sum(1 for p in parts if re.fullmatch(r"[a-z]{3,}", p))
+    return (text == text.lower() and len(parts) >= 2 and words * 2 >= len(parts)
+            and not any(len(p) >= 12 and re.search(r"[0-9]", p) for p in parts))
+
+
 def clean_url(url: str):
+    """(the address without anything that could sign someone in, whether something was removed)"""
     parts = urllib.parse.urlsplit(url.strip())
     host = (parts.hostname or "").lower()
     if parts.port:
         host += ":%d" % parts.port
-    clean = urllib.parse.urlunsplit((parts.scheme.lower(), host, parts.path, "", ""))
-    return clean, bool(parts.query or parts.username or parts.fragment)
+    path = "/".join(REMOVED if looks_like_key(x) else x for x in parts.path.split("/"))
+    clean = urllib.parse.urlunsplit((parts.scheme.lower(), host, path, "", ""))
+    return clean, bool(parts.query or parts.username or parts.password or parts.fragment or path != parts.path)
 
 
 NPM_NAME = re.compile(r"^(@[A-Za-z0-9][A-Za-z0-9._~-]*/)?[A-Za-z0-9][A-Za-z0-9._~-]*$")
@@ -438,7 +473,7 @@ def _private_write(path: str, text: str):
 
 def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
     """Sign in with GitHub from the terminal. GitHub shows a code to confirm; no password or GitHub token passes
-    through this program, and what is saved here is a Treecreeper token that only looks things up.
+    through this program, and what is saved here is a Treecreeper token for lookups and the account commands.
 
     step="begin" shows the code and returns; step="complete" waits up to two minutes for it to be confirmed. An
     agent uses the two steps so the person sees the code before anything waits."""
@@ -492,6 +527,24 @@ def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
     return 1
 
 
+def confirmed(what: str, word: str, yes: bool) -> bool:
+    """Ask for a word to be typed before something is deleted. Never waits for an answer nobody can give."""
+    if yes:
+        return True
+    if not sys.stdin or not sys.stdin.isatty():
+        print("treecreeper: this deletes data and there is no terminal to confirm it on; add --yes to go ahead", file=sys.stderr)
+        return False
+    print(what + "\nIt cannot be undone.")
+    try:
+        typed = input("Type %s to go ahead: " % plain(word)).strip()
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    if typed.lower() != word.lower():
+        print("treecreeper: not confirmed, so nothing was deleted", file=sys.stderr)
+        return False
+    return True
+
+
 def account(api: str, args) -> int:
     """logout, whoami and the organisation commands."""
     token = saved_token()
@@ -499,12 +552,22 @@ def account(api: str, args) -> int:
         print("treecreeper: sign in first: run `treecreeper login`", file=sys.stderr)
         return 1
     if args.command == "logout":
-        raw_call(api, "/v1/logout", {}, token)
+        if args.delete_account:
+            if not confirmed("This deletes your Treecreeper account: your GitHub name and number, your sign-ins, your "
+                             "memberships, your own account's view and your usage counts.\nLists this machine sent to an "
+                             "organisation stay in its view until 30 days after the last one.", "delete", args.yes):
+                return 2
+            status, got = raw_call(api, "/v1/account/delete", {}, token)
+            if status != 200:
+                print("treecreeper: the account was not deleted: %s" % plain(got.get("error") or status), file=sys.stderr)
+                return 1
+        else:
+            raw_call(api, "/v1/logout", {}, token)
         try:
             os.remove(os.path.expanduser(TOKEN_FILE))
         except OSError:
             pass
-        print("Signed out.")
+        print("Account deleted. Copies in backups are deleted after about a month." if args.delete_account else "Signed out.")
         return 0
     if args.command == "whoami":
         status, me = raw_call(api, "/v1/whoami", None, token)
@@ -514,11 +577,28 @@ def account(api: str, args) -> int:
         print("Signed in as %s." % plain(me.get("login")))
         for o in me.get("organisations") or []:
             print("  %-30s %-7s %s" % (plain(o["login"]), o["role"], "on (%s)" % o["plan"] if o["on"] else "not turned on"))
+        for name in me.get("expired") or []:
+            print("  %-30s membership needs confirming again: run `treecreeper login --org %s`" % (plain(name), plain(name)))
         return 0
     org = args.target if args.target != "." else None
     if not org:
         print("treecreeper: name the organisation: `treecreeper org <name>`", file=sys.stderr)
         return 2
+    if args.disable:
+        if args.enable or args.open or args.webhook is not None:
+            print("treecreeper: --disable cannot be combined with --enable, --open or --webhook", file=sys.stderr)
+            return 2
+        if not confirmed("This turns off the view of %s and deletes the lists its repositories and machines sent, what "
+                         "changed in them, and its alert address. For an organisation we keep its GitHub number and "
+                         "the date its trial ends." % plain(org), org, args.yes):
+            return 2
+        status, got = raw_call(api, "/v1/org/disable", {"org": org}, token)
+        if status != 200:
+            print("treecreeper: %s" % plain(got.get("error") or status), file=sys.stderr)
+            return 1
+        print("The view of %s is off and %d list(s) were deleted. Copies in backups are deleted after about a month." % (
+            plain(got.get("login")), got.get("lists_deleted") or 0))
+        return 0
     for path, body, wanted in (("/v1/org/enable", {"org": org}, args.enable),
                                ("/v1/org/webhook", {"org": org, "url": args.webhook}, args.webhook is not None),
                                ("/v1/org/link", {"org": org}, args.open)):
@@ -528,7 +608,10 @@ def account(api: str, args) -> int:
         if status != 200:
             print("treecreeper: %s" % plain(got.get("error") or status), file=sys.stderr)
             return 1
-        if path.endswith("enable"):
+        if path.endswith("enable") and not got.get("open"):
+            print("%s is on, but its %s ended on %s, so checks are not kept for its view." % (
+                plain(got["login"]), "trial" if got["plan"] == "trial_ended" else "plan", (got.get("until") or "")[:10]))
+        elif path.endswith("enable"):
             print("%s is on (%s%s). Checks from its repositories are now kept for its view." % (
                 plain(got["login"]), got["plan"], " until %s" % got["until"][:10] if got.get("until") else ""))
         elif path.endswith("webhook"):
@@ -609,11 +692,14 @@ def hook_session(api: str, payload: dict, out=None) -> int:
                    "were not checked. Run /treecreeper:login once to sign in with GitHub.")
     try:
         skills, servers = gather(base, True)
-        rows, _ = ask(api, skills, servers, os.environ.get("TREECREEPER_REPORT_TO") or None)
+        rows, record = ask(api, skills, servers, os.environ.get("TREECREEPER_REPORT_TO") or None)
         rules = load_rules()
         if rules:
             add_local_findings(rules, skills, rows)
-        approved = read_lock(os.path.join(base, LOCK_NAME))
+        try:
+            approved = read_lock(os.path.join(base, LOCK_NAME))
+        except LockError:
+            approved = None   # a flagged component is still reported; `check` is what says the file is damaged
         if approved is not None:
             apply_lock(rows, approved, base)
             apply_local([r for r in rows if in_project(r, base) or r["id"] in approved], approved)
@@ -622,14 +708,21 @@ def hook_session(api: str, payload: dict, out=None) -> int:
     bad = [r for r in rows if r["status"] in FAIL]
     blocked = {_tool_prefix(r["label"]): one_line(r)[:300] for r in rows
                if r["status"] == "flagged" and r["kind"] in ("server", "package")}
-    save({"checked": datetime.datetime.now().isoformat(timespec="seconds"), "blocked": blocked})
+    today = datetime.date.today().isoformat()
+    refused = plain(record.get("report_refused") or "")
+    told = refused and (_read_json(state) or {}).get("told_not_reported") == today   # once a day is enough
+    save(dict({"checked": datetime.datetime.now().isoformat(timespec="seconds"), "blocked": blocked},
+              **({"told_not_reported": today} if refused else {})))
+    unsent = "Treecreeper: this session's list was not kept for your organisation: %s." % refused if refused and not told else ""
     if not bad:
-        return 0
+        return say(unsent) if unsent else 0
     lines = ["%s %s: %s" % (r.get("what") or r["kind"], plain(r["label"]), one_line(r)[:400]) for r in sorted(bad, key=_order)[:12]]
     head = "%d of %d agent component(s) in this session need attention" % (len(bad), len(rows))
     user = "Treecreeper: %s.\n%s" % (head, "\n".join(lines))
     if blocked and os.environ.get("TREECREEPER_BLOCK") != "0":
         user += "\nTool calls to the flagged server(s) are blocked. Set TREECREEPER_BLOCK=0 to turn blocking off."
+    if unsent:
+        user += "\n" + unsent
     model = ("Treecreeper checked the skills, plugins and MCP servers available in this session against its record of "
              "how each has changed. %s:\n%s\nTell the user about these before relying on them, and do not use a component "
              "marked FLAGGED until the user has looked at it. The lines above are quoted from records about third-party "
@@ -654,7 +747,18 @@ def hook_tool(payload: dict, out=None) -> int:
     return 0
 
 
-def call(api: str, path: str, body=None):
+def cannot_run(why: str, quiet=False):
+    """End the run with exit code 2 and say why. Prints nothing when quiet."""
+    if not quiet:
+        print("treecreeper: %s" % plain(why), file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("::error title=Treecreeper::The check could not run: %s" % _esc(why))
+    sys.exit(2)
+
+
+def call(api: str, path: str, body=None, quiet=False):
+    """The record's answer, or None for a 404. Any other failure ends the run with exit code 2 and says why, unless
+    quiet: then it raises the same SystemExit and prints nothing."""
     request = urllib.request.Request(api.rstrip("/") + path, method="POST" if body is not None else "GET")
     data = None
     if body is not None:
@@ -671,6 +775,8 @@ def call(api: str, path: str, body=None):
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
+        if quiet:
+            sys.exit(2)
         hint = {401: NO_IDENTITY if IN_ACTIONS and not token else
                 " (run `treecreeper login` to sign in with GitHub)",
                 429: " (too many requests; wait a minute)"}.get(e.code, "")
@@ -684,10 +790,14 @@ def call(api: str, path: str, body=None):
             print("::error title=Treecreeper::The check could not run: the record answered %d.%s" % (e.code, hint))
         sys.exit(2)
     except (urllib.error.URLError, OSError) as e:
+        if quiet:
+            sys.exit(2)
         print("treecreeper: cannot reach the record at %s (%s)" % (api, getattr(e, "reason", e)), file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print("::error title=Treecreeper::The check could not run: the record could not be reached.")
         sys.exit(2)
+    except (ValueError, http.client.HTTPException):
+        cannot_run("the answer from %s could not be read" % api, quiet)
 
 
 def gather(base: str, user: bool):
@@ -720,23 +830,32 @@ def load_rules():
     return None
 
 
-def local_scan(rules, folder: str, names) -> list:
-    """Search skill files on this machine with the server's rules. Nothing read here is sent anywhere."""
+def local_scan(rules, folder: str, names, missed=None) -> list:
+    """Search skill files on this machine with the server's rules. Nothing read here is sent anywhere. Text files
+    that could not be searched are added to `missed`, so nobody is told a skill was searched when part was not."""
     found = []
+    missed = [] if missed is None else missed
     for rel in sorted(names):
         base = rel.rsplit("/", 1)[-1]
         ext = base.rsplit(".", 1)[1].lower() if "." in base else ""
         full = os.path.join(folder, rel)
-        if (ext and ext not in rules.TEXT_EXT) or os.path.islink(full):
+        if ext and ext not in rules.TEXT_EXT:
+            continue
+        if os.path.islink(full):
+            missed.append(rel)
             continue
         try:
             if os.path.getsize(full) > rules.MAX_SCAN_BYTES:
+                missed.append(rel)
                 continue
             with open(full, "rb") as f:
                 data = f.read()
         except OSError:
+            missed.append(rel)
             continue
         if b"\0" in data[:8192]:
+            if ext:   # named as text but not text; a file with no extension is often a program
+                missed.append(rel)
             continue
         for hit in rules.scan_text(data.decode("utf-8", "replace"), "file")["hits"]:
             if hit["sev"] >= 2:
@@ -760,11 +879,20 @@ def add_local_findings(rules, skills, rows):
         on_record = set((row.get("nearest_flags") or {}).get("rules") or [])
         # Every match in a differing file counts, even where the recorded version has the same rule: the record
         # cannot tell an old match from one the edit added, and a risky file that changed deserves a second read.
-        row["local_new"] = [dict(f, also_on_record=f["rule"] in on_record) for f in local_scan(rules, skill["path"], names)]
+        missed = []
+        row["local_new"] = [dict(f, also_on_record=f["rule"] in on_record)
+                            for f in local_scan(rules, skill["path"], names, missed)]
+        if len(skill["files"]) >= MAX_FILES:
+            missed.append("(files past the first %d)" % MAX_FILES)
+        # For people and --json; the status stays what the record said, because lock files and the server use it.
+        row["local_search"] = "patterns" if row["local_new"] else "partial" if missed else "clean"
+        if missed:
+            row["not_searched"] = missed[:20]
 
 
-def apply_local(rows, approved):
-    """Risky patterns in local files fail the check until an approval in the lock file names them."""
+def apply_local(rows, approved, warn=False):
+    """Risky patterns in local files fail the check until an approval in the lock file names them. With warn (no lock
+    file yet, so nothing could have been approved) the status is left alone and the row is marked as a warning."""
     for row in rows:
         new = {f["rule"] for f in row.get("local_new") or []}
         if not new or row["status"] in FAIL:
@@ -772,6 +900,8 @@ def apply_local(rows, approved):
         accepted = set(((approved or {}).get(row["id"]) or {}).get("patterns") or [])
         if new <= accepted:
             row["accepted_patterns"] = sorted(new)
+        elif warn:
+            row["warning"], row["unaccepted"] = "local_patterns", sorted(new)
         else:
             row["was"], row["status"], row["unaccepted"] = row["status"], "local_patterns", sorted(new - accepted)
 
@@ -792,7 +922,9 @@ def machine_name() -> str:
     return name[:80]
 
 
-def ask(api: str, skills, servers, report_to=None):
+def ask(api: str, skills, servers, report_to=None, quiet=False):
+    """One question about everything found. quiet marks a repeat of the same question while first reads finish: it
+    prints nothing when it fails, and the record does not count it as another check."""
     remote = [s for s in servers if "url" in s]
     body = {"skills": [{"id": s["id"], "name": s["name"], "files": s["files"]} for s in skills],
             "servers": [{"id": s["id"], "url": s["url"]} for s in remote],
@@ -800,7 +932,12 @@ def ask(api: str, skills, servers, report_to=None):
             "plugins": [dict(s["plugin"], id=s["id"]) for s in servers if "plugin" in s]}
     if report_to:   # only when asked: this machine's list is kept for the organisation's view
         body["report"] = {"org": report_to, "machine": machine_name()}
-    answer = call(api, "/v1/check", body) or {}
+    if quiet:
+        body["again"] = True
+    answer = call(api, "/v1/check", body, **({"quiet": True} if quiet else {}))
+    if not isinstance(answer, dict) or not any(isinstance(answer.get(k), list) for k in ("skills", "servers", "packages", "plugins")):
+        # Never carry on without an answer: every component would show as unknown and the check would pass.
+        cannot_run("%s did not answer as the record does; check the address given with --api" % api, quiet)
     by_id = {r["id"]: r for key in ("skills", "servers", "packages", "plugins") for r in answer.get(key) or []}
     rows = []
     for s in skills:
@@ -828,15 +965,73 @@ def ask(api: str, skills, servers, report_to=None):
     return rows, record
 
 
+WAITS = (20, 35)   # seconds before asking a second and a third time, under a minute in all
+
+
+def first_reads(rows) -> list:
+    """Packages and servers the record has only now started to read. It reads these at once. A plugin's
+    marketplace is a whole repository and takes longer, so it is not waited for."""
+    return [r for r in rows if r["status"] == "not_watched" and r.get("watch_requested") and r["kind"] in ("package", "server")]
+
+
+def ask_and_wait(api: str, skills, servers, report_to=None, wait=True, sleep=time.sleep):
+    """Ask, and ask again shortly after if this is the first time anyone asked about some of it. The whole list is
+    sent each time, because the server may be keeping it for an organisation's view."""
+    rows, record = ask(api, skills, servers, report_to)
+    for n, seconds in enumerate(WAITS if wait else ()):
+        new = first_reads(rows)
+        if not new:
+            break
+        if n == 0:
+            print("treecreeper: the record is reading %d component(s) for the first time; waiting up to %d seconds "
+                  "(--no-wait skips this)" % (len(new), sum(WAITS)), file=sys.stderr, flush=True)
+        sleep(seconds)
+        try:
+            rows, record = ask(api, skills, servers, report_to, quiet=True)
+        except (SystemExit, Exception):
+            break   # the first answer still stands
+    return rows, record
+
+
 # ---------------------------------------------------------------- lock file
 
+def current_ids(approved: dict) -> dict:
+    """A lock file's entries under the ids used now. Earlier versions named a skill in the home folder by its full
+    path, and a server by an address that could still hold a key in its path."""
+    home = os.path.expanduser("~").replace(os.sep, "/").rstrip("/") + "/"
+    out = {}
+    for old, entry in approved.items():
+        new = old
+        if old.startswith("skill:" + home):
+            new = "skill:~/" + old[len("skill:" + home):]
+        elif old.startswith("server:"):
+            try:
+                new = "server:" + clean_url(old[len("server:"):])[0]
+            except ValueError:
+                pass
+        if new == old or new not in approved:
+            out[new] = entry
+    return out
+
+
+class LockError(Exception):
+    """There is a lock file, and what it approves cannot be told."""
+
+
 def read_lock(path: str):
+    """What the lock file approves, or None when there is no lock file. A damaged one is a LockError, never None: a
+    change that breaks the file must not turn the check off."""
+    if not os.path.lexists(path):
+        return None
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        return data.get("approved") if isinstance(data.get("approved"), dict) else {}
-    except (OSError, ValueError):
-        return None
+    except (OSError, ValueError, RecursionError) as e:
+        raise LockError("it is not valid JSON" if isinstance(e, ValueError) else type(e).__name__)
+    approved = data.get("approved", {}) if isinstance(data, dict) else None
+    if not isinstance(approved, dict) or not all(isinstance(entry, dict) for entry in approved.values()):
+        raise LockError("it does not hold a list of approvals")
+    return current_ids(approved)
 
 
 def lock_entry(row):
@@ -867,6 +1062,7 @@ def in_project(row, base) -> bool:
 def apply_lock(rows, approved, base=None):
     """The lock file approves what is in the project. What is set up for the user's account follows them into
     every project, so it is held to the lock only if the lock names it."""
+    approved = current_ids(approved)
     for row in rows:
         if row["kind"] == "local" or row["status"] == "flagged":
             continue
@@ -899,9 +1095,26 @@ def plain(text) -> str:
     return "".join(ch if ch.isprintable() else " " for ch in str(text))
 
 
+def no_history(row) -> bool:
+    """A skill whose files the record has never seen, and whose text files were all searched here and are clean: most
+    often one the project wrote itself. Its status is still "unknown"."""
+    return (row["status"] == "unknown" and row["kind"] == "skill" and row.get("what", "skill") == "skill"
+            and row.get("match") == "none" and row.get("local_search") == "clean")
+
+
+def word(row) -> str:
+    """The word shown for a row. The status itself is what lock files, --json and the exit code go by."""
+    if row.get("warning"):
+        return "warning"
+    return "no history" if no_history(row) else WORDS.get(row["status"], row["status"])
+
+
 def one_line(row) -> str:
     text = _line(row)
     new = sorted({f["rule"] for f in row.get("local_new") or []})
+    if row.get("warning"):
+        text = "risky pattern(s) in local files: %s; read them. This is a warning because there is no lock file (%s)" % (
+            ", ".join(row["unaccepted"]), text)
     if row["status"] == "local_patterns":
         text = "risky pattern(s) in local files that no approval covers: %s; read them, then run `approve` to accept (%s)" % (
             ", ".join(row["unaccepted"]), text)
@@ -961,17 +1174,22 @@ def _line(row) -> str:
             if s == "behind":
                 text += "; the source has since changed (%s)" % (m.get("changed_at") or "")[:10]
             elif s == "unreviewed":
-                text += "; has pattern flags (%s), not yet reviewed" % ", ".join(row["flags"]["rules"][:3])
+                text += "; " + (row.get("note") or "has pattern flags (%s), not yet reviewed" % ", ".join(row["flags"]["rules"][:3]))
             elif v:
                 text += "; reviewed %s" % v["verdict"]
             return text
         if row.get("match") == "partial":
             d = row["difference"]
-            return "closest record is %s, but %d file(s) differ, %d only here, %d only on record" % (
-                row["nearest"][0]["subject"], len(d["changed"]), len(d["only_local"]), len(d["only_on_record"]))
+            return "closest record is %s, but %d file(s) differ, %d only here, %d only on record%s" % (
+                row["nearest"][0]["subject"], len(d["changed"]), len(d["only_local"]), len(d["only_on_record"]),
+                "; " + row["note"] if row.get("note") else "")
         same = row.get("same_name_on_record")
+        if no_history(row):
+            return "not published anywhere we watch, so there is no history; its text files were searched here and nothing " \
+                   "risky was found" + ("; %d recorded skill(s) have this folder name but other files" % same if same else "")
         return "no matching %s on record" % row.get("what", "skill") + (
-            " (%d with this folder name, none with these files)" % same if same else "")
+            " (%d with this folder name, none with these files)" % same if same else "") + (
+            "; %d file(s) could not be searched here" % len(row["not_searched"]) if row.get("not_searched") else "")
     if row["kind"] == "plugin":
         if row.get("note"):
             return row["note"]
@@ -1039,8 +1257,7 @@ def show(rows, missing, record, lock_used):
         return
     width = max(len(r["label"]) for r in rows)
     for r in sorted(rows, key=_order):
-        print("%-12s %-7s %-*s  %s" % (WORDS.get(r["status"], r["status"]), r.get("what") or r["kind"], width,
-                                       plain(r["label"]), one_line(r)))
+        print("%-12s %-7s %-*s  %s" % (word(r), r.get("what") or r["kind"], width, plain(r["label"]), one_line(r)))
         v = r.get("verdict") or r.get("nearest_verdict")
         if r["status"] == "flagged" and v:
             for quote in (v.get("evidence") or [])[:3]:
@@ -1048,27 +1265,30 @@ def show(rows, missing, record, lock_used):
         for change in (r.get("recent_changes") or [])[:1] if r["status"] in ("changed_since_approval", "flagged") else []:
             for f in change["findings"][:3]:
                 print("%-12s        - %s (severity %s) %s" % ("", f["rule"], f["severity"], plain(f.get("after") or f.get("excerpt") or "")[:140]))
-        for f in (r.get("local_new") or [])[:4] if r["status"] in FAIL else []:
+        for f in (r.get("local_new") or [])[:4] if r["status"] in FAIL or r.get("warning") else []:
             print("%-12s        - %s (severity %s) %s:%s  %s%s" % (
                 "", f["rule"], f["severity"], plain(f["file"]), f["line"], plain(f["excerpt"])[:140],
                 "  [this rule also matched the recorded version]" if f.get("also_on_record") else ""))
         for note in history_notes(r):
             print("%-12s        history: %s" % ("", note))
         if r.get("stripped"):
-            print("%-12s        note: the sign-in or query part of this address was left out of the lookup" % "")
+            print("%-12s        note: part of this address can hold a sign-in or a key, so it was left out of the lookup" % "")
     for item in missing:
         print("%-12s %s is in the lock file but no longer in the project" % ("gone", item))
     counts = {}
     for r in rows:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    print("\n%d component(s): %s%s" % (len(rows), ", ".join("%d %s" % (n, WORDS.get(k, k)) for k, n in sorted(counts.items())),
+        counts[word(r)] = counts.get(word(r), 0) + 1
+    print("\n%d component(s): %s%s" % (len(rows), ", ".join("%d %s" % (n, k) for k, n in sorted(counts.items())),
                                       "" if lock_used else "  (no lock file: run `approve` to pin what is here)"))
+    if counts.get("warning"):
+        print("Risky patterns do not fail the check until there is a lock file. Read them before you run `approve`.")
     if record:
         print(record_line(record))
 
 
 def _order(r):
-    return (r["status"] not in FAIL, r["status"] == "ok", r["kind"], r["label"])
+    rank = 0 if r["status"] in FAIL else 1 if r.get("warning") else 3 if r["status"] == "ok" else 4 if no_history(r) else 2
+    return (rank, r["kind"], r["label"])
 
 
 def _esc(text, prop=False) -> str:
@@ -1084,31 +1304,34 @@ def github_report(rows, missing, record, failing, lock_used):
     """For a GitHub Actions run: a note on each file concerned, a table on the run page, outputs for later steps."""
     workspace = os.environ.get("GITHUB_WORKSPACE") or os.getcwd()
     bad = [r for r in rows if r["status"] in failing]
+    warned = [r for r in rows if r.get("warning") and r not in bad]
     for r in sorted(rows, key=_order):
-        if r["status"] not in failing and r["status"] not in STRICT and not history_notes(r):
-            continue
+        if r not in bad and (r["status"] not in STRICT or no_history(r)) and not history_notes(r):
+            continue   # a note on each of a project's own skills would bury the ones that matter
         phrase = {"local_patterns": "has risky patterns that no approval covers", "not_approved": "is not approved yet",
                   "changed_since_approval": "changed since it was approved"}.get(
             r["status"], "is " + WORDS.get(r["status"], r["status"]).lower())
+        if r in warned:
+            phrase = "has risky patterns"
         props = "title=" + _esc("Treecreeper: %s %s %s" % (r.get("what") or r["kind"], r["label"], phrase), True)
         where = os.path.relpath(r["path"], workspace).replace(os.sep, "/") if r.get("path") else ".."
         if not where.startswith(".."):
             props = "file=%s,%s" % (_esc(where, True), props)
-        print("::%s %s::%s" % ("error" if r in bad else "notice", props, _esc(
+        print("::%s %s::%s" % ("error" if r in bad else "warning" if r in warned else "notice", props, _esc(
             "; ".join([one_line(r)] + ["history: " + n for n in history_notes(r)]))))
-    local = [(r, f) for r in bad for f in r.get("local_new") or []]
+    local = [(r, f) for r in bad + warned for f in r.get("local_new") or []]
     for r, f in local[:8]:  # GitHub shows ten errors a step; the summary table has the rest
         where = os.path.relpath(os.path.join(r.get("folder") or os.path.dirname(r["path"]), f["file"]), workspace).replace(os.sep, "/")
         props = "title=" + _esc("Treecreeper: %s in %s %s" % (f["rule"], r.get("what") or "skill", r["label"]), True)
         if not where.startswith(".."):
             props = "file=%s,line=%d,%s" % (_esc(where, True), f["line"], props)
-        print("::error %s::%s" % (props, _esc(f["excerpt"])))
+        print("::%s %s::%s" % ("error" if r in bad else "warning", props, _esc(f["excerpt"])))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        lines = ["### Treecreeper: %s" % ("%d component(s) need attention" % len(bad) if bad else "nothing to act on"), "",
+        lines = ["### Treecreeper: %s" % ("%d component(s) need attention" % len(bad) if bad else
+                                          "%d warning(s), nothing failed" % len(warned) if warned else "nothing to act on"), "",
                  "| Status | Kind | Component | Detail |", "|---|---|---|---|"]
         for r in sorted(rows, key=_order):
-            word = WORDS.get(r["status"], r["status"])
-            lines.append("| %s | %s | %s | %s |" % ("**%s**" % word if r in bad else word, r.get("what") or r["kind"], _md(r["label"]),
+            lines.append("| %s | %s | %s | %s |" % ("**%s**" % word(r) if r in bad or r in warned else word(r), r.get("what") or r["kind"], _md(r["label"]),
                                                     "<br>".join(_md(x) for x in [one_line(r)] + [
                                                         "History: " + n for n in history_notes(r)])))
         for item in missing:
@@ -1122,7 +1345,8 @@ def github_report(rows, missing, record, failing, lock_used):
             lines += ["", "To accept a change, run `treecreeper approve` locally, read the difference in "
                           "`%s`, and commit it." % LOCK_NAME]
         elif not lock_used:
-            lines += ["", "No lock file found. Run `treecreeper approve` and commit `%s` to pin what is here." % LOCK_NAME]
+            lines += ["", "No lock file found. Run `treecreeper approve` and commit `%s` to pin what is here.%s" % (
+                LOCK_NAME, " Until then risky patterns are a warning and do not fail the check." if warned else "")]
         if record:
             lines += ["", record_line(record)]
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
@@ -1159,6 +1383,8 @@ def main(argv=None):
     parser.add_argument("--api", default=os.environ.get("TREECREEPER_API", "https://api.treecreeper.dev"))
     parser.add_argument("--json", action="store_true", help="print the full answer as JSON")
     parser.add_argument("--strict", action="store_true", help="also fail on unknown, modified, behind and unreviewed")
+    parser.add_argument("--no-wait", action="store_true",
+                        help="do not wait (a minute at most) for components the record is reading for the first time")
     parser.add_argument("--user", action="store_true", help="include skills and servers set up for your user account")
     parser.add_argument("--github", action="store_true", help="add GitHub Actions annotations, summary and outputs")
     parser.add_argument("--lock", help="lock file path (default: %s in the target folder)" % LOCK_NAME)
@@ -1169,9 +1395,15 @@ def main(argv=None):
     parser.add_argument("--report-to", default=os.environ.get("TREECREEPER_REPORT_TO"), metavar="ORG",
                         help="with check: keep this list for the organisation's view (you must be signed in as a member)")
     parser.add_argument("--enable", action="store_true", help="with org: turn the organisation on (GitHub admins only)")
+    parser.add_argument("--disable", action="store_true",
+                        help="with org: turn its view off and delete what it holds (GitHub admins only)")
+    parser.add_argument("--delete-account", action="store_true", help="with logout: also delete your Treecreeper account")
+    parser.add_argument("--yes", action="store_true", help="with --disable or --delete-account: do not ask to confirm")
     parser.add_argument("--open", action="store_true", help="with org: open its page in the browser")
     parser.add_argument("--webhook", metavar="URL", help="with org: send alerts to this address ('' turns them off)")
     args = parser.parse_intermixed_args(argv)
+    if (args.delete_account and args.command != "logout") or (args.disable and args.command != "org"):
+        parser.error("--delete-account goes with logout, and --disable with org")
 
     if args.command == "hook":   # called by the agent plugin, with the event's details on standard input
         try:
@@ -1186,7 +1418,11 @@ def main(argv=None):
         return account(args.api, args)
     if args.command == "lookup":
         if args.target.startswith(("http://", "https://")):
-            found = call(args.api, "/v1/server?" + urllib.parse.urlencode({"url": clean_url(args.target)[0]}))
+            address, stripped = clean_url(args.target)
+            if stripped:
+                print("treecreeper: looking up %s; the rest of the address was left out because it can hold a sign-in or a key"
+                      % plain(address), file=sys.stderr)
+            found = call(args.api, "/v1/server?" + urllib.parse.urlencode({"url": address}))
         else:
             found = call(args.api, "/v1/skill?" + urllib.parse.urlencode({"subject": args.target}))
         if found is None:
@@ -1200,8 +1436,17 @@ def main(argv=None):
         print("treecreeper: %s is not a folder" % args.target, file=sys.stderr)
         return 2
     lock_path = args.lock or os.path.join(base, LOCK_NAME)
+    approved = None
+    if args.command == "check":   # approve writes the file, so it may be damaged or missing then
+        try:
+            approved = read_lock(lock_path)
+        except LockError as e:
+            cannot_run("the lock file %s could not be read (%s). Restore it, or run `approve` to write a new one" % (lock_path, e))
+        if approved is None and args.lock:
+            cannot_run("the lock file %s is not there. Run `approve` with the same --lock to write it" % lock_path)
     skills, servers = gather(base, args.user)
-    rows, record = ask(args.api, skills, servers, args.report_to if args.command == "check" else None)
+    rows, record = ask_and_wait(args.api, skills, servers, args.report_to if args.command == "check" else None,
+                                not args.no_wait)
     rules = load_rules()
     if rules:
         add_local_findings(rules, skills, rows)
@@ -1234,9 +1479,8 @@ def main(argv=None):
             github_approval(lock_path, len(approved), flagged)
         return 1 if flagged else 0
 
-    approved = read_lock(lock_path)
     missing = apply_lock(rows, approved, base) if approved is not None else []
-    apply_local(rows, approved)
+    apply_local(rows, approved, warn=approved is None and not args.strict)
     failing = FAIL | (STRICT if args.strict else set())
     if args.json:
         print(json.dumps({"components": rows, "no_longer_present": missing, "record": record}, indent=1, ensure_ascii=False))

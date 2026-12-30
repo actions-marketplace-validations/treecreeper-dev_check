@@ -1,7 +1,9 @@
 name: Treecreeper check
-description: >-
-  Fail the job when an agent skill or MCP server in this repository is flagged in the Treecreeper record,
-  has changed since it was approved, or has not been approved yet.
+# The Marketplace refuses a description of 125 characters or more.
+description: Fail the job when an agent skill or MCP server is flagged, or has changed since you approved it.
+branding:
+  icon: feather
+  color: green
 inputs:
   api-url:
     description: Address of the Treecreeper lookup API.
