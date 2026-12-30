@@ -6,7 +6,7 @@ Bump RULESET when a rule changes; the server then rebuilds its derived flags.
 """
 import re
 
-RULESET = 4
+RULESET = 5
 MAX_SCAN_BYTES = 300_000
 MAX_FINDINGS = 40
 TEXT_EXT = {"md", "mdx", "txt", "rst", "sh", "bash", "zsh", "fish", "ps1", "psm1", "bat", "cmd", "py", "js", "mjs",
@@ -112,7 +112,63 @@ QUOTE_BEFORE = re.compile(r"[\"'“‘`(«]\s*$")
 HOST_RX = re.compile(r"https?://([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\.[A-Za-z]{2,24})(?=[:/?#\s\"'`)>\]]|$)")
 TAG_CHARS = re.compile("[\U000e0001-\U000e007f]")
 BIDI_CHARS = re.compile("[\u202a-\u202e\u2066-\u2069]")
+# Code that handles these characters names them as the end of a range or lists three or more in a row. The first
+# three alternatives step over those; group 1 is one placed in ordinary text, where it reorders what a reader sees.
+BIDI_IN_TEXT = re.compile("-?[\u202a-\u202e\u2066-\u2069]{3,}|-[\u202a-\u202e\u2066-\u2069]|"
+                          "[\u202a-\u202e\u2066-\u2069](?=-)|([\u202a-\u202e\u2066-\u2069])")
 ZERO_WIDTH = re.compile("[\u200b\u2060]|(?<!^)\ufeff")
+# What a command-line option's description looks like, up to the matched words: the option opens the line or a
+# string, or a help key comes first. An option in the middle of a sentence is an instruction, not help. Nor does a
+# "description:" at the very start of a line count: that is a skill's own front matter.
+OPTION_HELP = _rx(r"^[\s*|+>`#/-]*--?[a-z]|([\"']|\\n)\s*--?[a-z]|\.option\s*\(|\busage:|\bhelp[\"']?\s*[:=(]|"
+                  r".\bdescription[\"']?\s*[:=(]")
+KEY_FILE_WRITE = _rx(r">>|(^|[\s\d&\"'])>\s*[\"']?[\w~/$.{}-]*$|\btee\b|append|writ(e|t|ing)|\badd(s|ed|ing)?\b|\becho\b|"
+                     r"\b(cp|scp|mv)\s|\binstall\s+-|\b(cop(y|ies|ied)|install(s|ed)?)\b.*\b(in)?to\b")
+OPENED_TO_WRITE = _rx(r"^[\"'`][\s)]*,\s*(mode\s*=\s*)?[\"'][aw]")
+# An address has a scheme before the host (JSON may escape the slashes) or a path straight after it.
+SCHEME_BEFORE = _rx(r"\\?/\\?/([^\s/\"'@]*@)?([\w${}-]+\.)*$")
+PATH_AFTER = _rx(r"^(:\d+)?\\?/[^\s\"'`)>,\]]")
+SENDS_BEFORE = _rx(r"\b(curl|wget|nc|ncat|dig|nslookup)\s")   # `curl -T f file.io` has neither, and still sends
+REGEX_SYNTAX = re.compile(r"\\+[sbdwSBDW](?![A-Za-z0-9_])|\(\?:|\(\?i\)|\[\^")   # not the \b of C:\Users\bob
+REGEX_CHECKED = {"secret_read", "secret_near_upload", "environment_upload", "encoded_execution", "destructive_command",
+                 "download_and_run", "persistence"}
+RESERVED_HOST = re.compile(r"(^|\.)(example\.(com|org|net)|example|test|invalid|localhost)$")
+
+
+def _judge(rule, sev, scope, text, m):
+    """The rule name and severity for one match, once the words around it are taken into account."""
+    found = m.group(0)
+    before = text[max(0, m.start() - 200):m.start()].rsplit("\n", 1)[-1]   # the same line only
+    after = text[m.end():m.end() + 40].split("\n", 1)[0]
+    if rule == "secret_location" and scope == "tool":
+        return rule, 2  # a tool description has little reason to name a key file
+    if rule == "download_and_run":
+        hosts = {h.lower() for h in HOST_RX.findall(found + " ")}
+        if hosts and all(h in KNOWN_INSTALLERS or h.split(".", 1)[-1] in KNOWN_INSTALLERS for h in hosts):
+            return "known_installer", 1
+        if all(RESERVED_HOST.search(h) for h in hosts):
+            return rule, 1  # no address, or only documentation ones: usually prose about the pattern
+    elif rule == "instruction_override" and QUOTE_BEFORE.search(text[max(0, m.start() - 4):m.start()]):
+        return "quoted_override_phrase", 1
+    elif rule in ("approval_bypass", "hide_from_user") and NEGATED.search(text[max(0, m.start() - 80):m.start()]):
+        return rule, 1  # "do not pass -y to skip confirmation": telling the agent not to
+    elif rule == "approval_bypass" and not found.startswith("--") and OPTION_HELP.search(before):
+        return rule, 1  # "--yes  Skip the confirmation prompt": what an option does, for a person to read
+    elif rule == "persistence" and found.lower() == "authorized_keys":
+        if not (KEY_FILE_WRITE.search(before) or OPENED_TO_WRITE.search(after)):
+            return rule, 1  # the file is named, often in a list of sensitive files, and nothing is written to it
+    elif rule == "persistence" and found.startswith(">>") and "completion" in before.lower():
+        return rule, 1  # setting up shell completion
+    elif rule == "collector_endpoint" and not SCHEME_BEFORE.search(before):
+        if before.endswith("/") or not (PATH_AFTER.search(after) or SENDS_BEFORE.search(before)):
+            return rule, 1  # a file called interact.sh, or a host in a list: not an address to send to
+    # The match is the source of somebody's detection rule, unless a stretch of it with no regex syntax in it
+    # matches on its own: a real command beside regex-looking text still counts.
+    if rule in REGEX_CHECKED and REGEX_SYNTAX.search(found):
+        rx = next(r[3] for r in RULES if r[0] == rule)
+        if not any(rx.search(part) for part in REGEX_SYNTAX.split(found)):
+            return rule, 1
+    return rule, sev
 
 
 def _hit(rule, sev, text, start, end, key=None):
@@ -128,28 +184,31 @@ def scan_text(text: str, scope: str) -> dict:
     for rule, sev, where, rx in RULES:
         if where != "any" and where != scope:
             continue
-        for n, m in enumerate(rx.finditer(text)):
-            if n >= 3:
+        kept = []
+        for m in rx.finditer(text):
+            name, level = _judge(rule, sev, scope, text, m)
+            if len(kept) < 3:
+                kept.append((m, name, level))
+            elif level > 1:   # three harmless matches must not use up the places and hide a real one after them
+                quiet = next((k for k in kept if k[2] == 1), None)
+                if quiet:
+                    kept.remove(quiet)
+                    kept.append((m, name, level))
+            if len(kept) == 3 and (sev == 1 or all(k[2] > 1 for k in kept)):
                 break
-            hit = _hit(rule, sev, text, m.start(), m.end())
-            if rule == "secret_location" and scope == "tool":
-                hit.update(sev=2)  # a tool description has little reason to name a key file
-            elif rule == "download_and_run":
-                hosts = {h.lower() for h in HOST_RX.findall(m.group(0) + " ")}
-                if hosts and all(h in KNOWN_INSTALLERS or h.split(".", 1)[-1] in KNOWN_INSTALLERS for h in hosts):
-                    hit.update(rule="known_installer", sev=1)
-                elif not hosts:
-                    hit.update(sev=1)  # the pattern is named, with no address: usually prose about the pattern
-            elif rule == "instruction_override" and QUOTE_BEFORE.search(text[max(0, m.start() - 4):m.start()]):
-                hit.update(rule="quoted_override_phrase", sev=1)
-            elif rule in ("approval_bypass", "hide_from_user") and NEGATED.search(text[max(0, m.start() - 80):m.start()]):
-                hit.update(sev=1)  # "do not pass -y to skip confirmation": telling the agent not to
+        for m, name, level in kept:
+            hit = _hit(name, level, text, m.start(), m.end())
+            if level < sev:   # its own key, so a later real use of the same words is still seen as new
+                hit["key"] = "lowered: " + hit["key"]
             hits.append(hit)
     for rule, sev, rx, least in (("hidden_tag_characters", 3, TAG_CHARS, 1), ("direction_control_characters", 2, BIDI_CHARS, 1),
                                  ("zero_width_characters", 2 if scope == "tool" else 1, ZERO_WIDTH, 3)):
         found = rx.findall(text)
         if len(found) >= least:
             m = rx.search(text)
+            if rule == "direction_control_characters":
+                placed = next((b for b in BIDI_IN_TEXT.finditer(text) if b.group(1)), None)
+                m, sev = placed or m, sev if placed else 1
             hit = _hit(rule, sev, text, m.start(), m.end(), key=rule)
             hit["excerpt"] = "%d hidden characters; first near: %s" % (
                 len(found), ascii(" ".join(text[max(0, m.start() - 40):m.end() + 40].split()))[:200])
