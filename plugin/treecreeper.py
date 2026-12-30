@@ -776,6 +776,22 @@ def apply_local(rows, approved):
             row["was"], row["status"], row["unaccepted"] = row["status"], "local_patterns", sorted(new - accepted)
 
 
+def machine_name() -> str:
+    """A name for this machine in an organisation's view. A network can hand out a hardware address as the
+    hostname, which tells nobody anything, so prefer the name the machine was given."""
+    name = os.environ.get("TREECREEPER_MACHINE") or ""
+    if not name and sys.platform == "darwin":
+        try:
+            import subprocess
+            name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:
+            name = ""
+    name = name or socket.gethostname().split(".")[0]
+    if re.fullmatch(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}|[0-9.]+|[0-9A-Fa-f:]*:[0-9A-Fa-f:]*", name) or not name:
+        name = "unnamed machine"
+    return name[:80]
+
+
 def ask(api: str, skills, servers, report_to=None):
     remote = [s for s in servers if "url" in s]
     body = {"skills": [{"id": s["id"], "name": s["name"], "files": s["files"]} for s in skills],
@@ -783,7 +799,7 @@ def ask(api: str, skills, servers, report_to=None):
             "packages": [dict(s["package"], id=s["id"]) for s in servers if "package" in s],
             "plugins": [dict(s["plugin"], id=s["id"]) for s in servers if "plugin" in s]}
     if report_to:   # only when asked: this machine's list is kept for the organisation's view
-        body["report"] = {"org": report_to, "machine": socket.gethostname().split(".")[0][:80]}
+        body["report"] = {"org": report_to, "machine": machine_name()}
     answer = call(api, "/v1/check", body) or {}
     by_id = {r["id"]: r for key in ("skills", "servers", "packages", "plugins") for r in answer.get(key) or []}
     rows = []
