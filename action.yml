@@ -1,0 +1,71 @@
+name: Treecreeper check
+description: >-
+  Fail the job when an agent skill or MCP server in this repository is flagged in the Treecreeper record,
+  has changed since it was approved, or has not been approved yet.
+inputs:
+  api-url:
+    description: Address of the Treecreeper lookup API.
+    required: false
+    default: "https://api.treecreeper.dev"
+  token:
+    description: >-
+      API token. Not needed when the job has `permissions: id-token: write`, which lets the run identify its
+      repository to the API. Pass a token from a secret only if you were given one.
+    required: false
+    default: ""
+  path:
+    description: Folder to check, relative to the repository.
+    required: false
+    default: "."
+  strict:
+    description: Also fail on unknown, modified, behind and unreviewed components.
+    required: false
+    default: "false"
+  lock-file:
+    description: Path of the lock file. Default is treecreeper.lock.json in the folder checked.
+    required: false
+    default: ""
+  approve:
+    description: >-
+      Set to true to print a lock file for what is in the repository now, in the run summary, for you to commit.
+      Nothing in the repository is changed. Flagged components are left out.
+    required: false
+    default: "false"
+outputs:
+  result:
+    description: pass or fail
+    value: ${{ steps.check.outputs.result }}
+  failing:
+    description: Number of components that failed the check
+    value: ${{ steps.check.outputs.failing }}
+  components:
+    description: Number of components found
+    value: ${{ steps.check.outputs.components }}
+  lock-file:
+    description: With approve set, where the proposed lock file was written on the runner
+    value: ${{ steps.check.outputs.lock-file }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      # Inputs reach the script through the environment only, so nothing in them is run as shell.
+      env:
+        TREECREEPER_API: ${{ inputs.api-url }}
+        TREECREEPER_TOKEN: ${{ inputs.token }}
+        TC_PATH: ${{ inputs.path }}
+        TC_STRICT: ${{ inputs.strict }}
+        TC_LOCK: ${{ inputs.lock-file }}
+        TC_APPROVE: ${{ inputs.approve }}
+      run: |
+        script="$GITHUB_ACTION_PATH/treecreeper.py"
+        [ -f "$script" ] || script="$GITHUB_ACTION_PATH/../client/treecreeper.py"
+        if [ "$TC_APPROVE" = "true" ]; then
+          # The proposal is written outside the checkout: the job cannot commit, and should not change what it checks.
+          args=(approve "$TC_PATH" --github --lock "$RUNNER_TEMP/treecreeper.lock.json")
+        else
+          args=(check "$TC_PATH" --github)
+          if [ "$TC_STRICT" = "true" ]; then args+=(--strict); fi
+          if [ -n "$TC_LOCK" ]; then args+=(--lock "$TC_LOCK"); fi
+        fi
+        python3 "$script" "${args[@]}"
