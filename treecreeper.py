@@ -53,7 +53,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "1.2.0"   # the same as the plugin's; action/package.sh stops if they differ
+__version__ = "1.2.1"   # the same as the plugin's; action/package.sh stops if they differ
 
 # Antigravity keeps a workspace's skills in .agents/skills (.agent/skills before that) and its servers in
 # .agents/mcp_config.json; for a user, both sit under ~/.gemini/config, with plugins in a folder each beside them.
@@ -1696,11 +1696,22 @@ def mcp_lookup(api: str, given: dict):
     return lines, out
 
 
+def _sign_in_step() -> str:
+    """How to sign in, for whoever started this server. Claude Code sets CLAUDE_PLUGIN_ROOT for a plugin's own server."""
+    root = os.environ.get("CLAUDE_PLUGIN_ROOT")
+    if root and os.path.realpath(root) == os.path.dirname(os.path.realpath(__file__)):
+        return "Ask the user to run `/treecreeper:login` once to sign in with GitHub, then try again."
+    return ("Ask the user to sign in once in a terminal with `uvx --from git+https://github.com/treecreeper-dev/check "
+            "treecreeper login`, or `python3 treecreeper.py login` if they have the file.")
+
+
 def mcp_call(api: str, name: str, given: dict) -> dict:
     """One tool's result. Whatever goes wrong is a result with isError, so the agent can read why."""
     said, log = io.StringIO(), sys.stderr
     try:
         _mcp_arguments(next(t for t in MCP_TOOLS if t["name"] == name), given)
+        if not saved_token():   # the record would refuse it, so nothing about the project is sent
+            raise ToolError("Nothing was looked up: this machine is not signed in to Treecreeper. " + _sign_in_step())
         with contextlib.redirect_stderr(said):
             lines, data = (mcp_check if name == "check_project" else mcp_lookup)(api, given)
         return {"content": [{"type": "text", "text": "\n".join(plain(x) for x in lines)}],
@@ -1708,8 +1719,7 @@ def mcp_call(api: str, name: str, given: dict) -> dict:
     except ToolError as e:
         why = str(e)
     except SystemExit as e:   # how call() and cannot_run() stop; what they printed says why
-        sign_in = ("Ask the user to sign in once in a terminal with `uvx --from git+https://github.com/treecreeper-dev/check "
-                   "treecreeper login`, or `python3 treecreeper.py login` if they have the file.")
+        sign_in = _sign_in_step()
         if isinstance(e, Refused):
             why = "Nothing was looked up: " + (
                 "the company key on this machine was refused. Ask your company for a new one."

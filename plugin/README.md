@@ -29,9 +29,18 @@ If the record cannot be reached, the session starts as normal. The check never s
 The `check-before-install` skill tells Claude to look up an MCP server, skill, plugin or package in the record before it
 is installed, and to report what the record says. A component with no history is unknown, not safe.
 
+The plugin also starts a local MCP server, `treecreeper mcp`, and Claude Code connects to it by itself. It gives Claude two
+tools. `check_project` checks a project folder. `lookup_component` shows what the record holds on one skill, MCP server or
+package. Both only read. They cannot approve a change, write the lock file or report to an organisation. Until you sign
+in, a call to either returns an error that says to run `/treecreeper:login`.
+
+If you added the same server by hand before, remove that copy with `claude mcp remove treecreeper`, or Claude sees the
+tools twice.
+
 Everything it runs is in two Python files in this folder, `treecreeper.py` and `treecreeper_rules.py`. They use the
 standard library only and install nothing. One hook runs when a session starts or resumes, the other before each MCP
-tool call. The second reads a file saved by the first and sends nothing.
+tool call. The second reads a file saved by the first and sends nothing. The MCP server runs for as long as the session does and
+sends something only when one of its tools is called.
 
 ## Examples
 
@@ -43,7 +52,8 @@ tool call. The second reads a file saved by the first and sends nothing.
 
 ## What is sent
 
-Each check goes to `https://api.treecreeper.dev`, which Treecreeper runs. It holds:
+Each check goes to `https://api.treecreeper.dev`, which Treecreeper runs. A lookup of one component goes there too, with
+only that component's name or address, its version and your token. A check holds:
 
 - the name and folder of each skill or plugin, and the path of each file inside it with a hash
 - MCP server addresses. Usernames, passwords and query strings are removed, and so are parts of the path that look like
@@ -52,7 +62,7 @@ Each check goes to `https://api.treecreeper.dev`, which Treecreeper runs. It hol
 - the names and versions of npm or PyPI packages that servers run
 - the names of enabled plugins and the marketplaces they come from
 - your Treecreeper token, which says who is asking
-- this machine's name, only when it reports to an organisation
+- this machine's name, only when it reports to an organisation. The MCP tools never do
 
 A folder in your home folder is named from `~`, so your computer's username is not sent.
 

@@ -180,20 +180,25 @@ when a session starts and stays quiet unless something is flagged.
 /treecreeper:login
 ```
 
-It also has a skill that tells Claude to look a component up in the record before installing it.
+It also has a skill that tells Claude to look a component up in the record before installing it, and it includes the local
+MCP server described below.
 
 ## MCP server
 
 `treecreeper mcp` runs the check as an MCP server on your own machine, so an agent can call it as a tool. It speaks MCP
-over standard input and output. [uv](https://docs.astral.sh/uv/) needs to be installed for the commands below.
+over standard input and output.
 
-Sign in once first:
+The [Claude Code plugin](#in-claude-code) includes this server. Install the plugin and run `/treecreeper:login`, and there is
+nothing else to set up. If you added the server by hand before, remove that copy with `claude mcp remove treecreeper`.
+
+For other clients, or Claude Code without the plugin, set it up by hand.
+[uv](https://docs.astral.sh/uv/) needs to be installed for the commands below. Sign in once first:
 
 ```bash
 uvx --from git+https://github.com/treecreeper-dev/check treecreeper login
 ```
 
-In Claude Code:
+In Claude Code without the plugin:
 
 ```bash
 claude mcp add treecreeper -- uvx --from git+https://github.com/treecreeper-dev/check treecreeper mcp
