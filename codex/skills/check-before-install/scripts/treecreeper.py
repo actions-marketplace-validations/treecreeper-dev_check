@@ -4,6 +4,8 @@
   treecreeper.py check [PATH]            skills and MCP servers found in PATH (default: current folder)
   treecreeper.py approve [PATH]          write treecreeper.lock.json with what is there now
   treecreeper.py lookup <address>        history of one MCP server address, or of owner/repo:skill-directory
+  treecreeper.py submit <url>            add a public GitHub skill repository or a remote MCP server to the public record
+                                         (needs `login`)
   treecreeper.py mcp                     the same checks as read-only tools for an agent: an MCP server on standard
                                          input and output
 
@@ -20,7 +22,7 @@ What leaves this machine: the names of skills and plugins, file paths inside eac
 git-style content hashes, package names and versions, and server addresses with sign-in details, query strings,
 fragments and any part of the path that looks like a key removed. A folder in your home folder is named from "~",
 never by its full path. With --report-to, also this machine's name. File contents, environment values, headers and
-the rest of a local command are never sent.
+the rest of a local command are never sent. `submit` sends the one address you give it.
 
 A skill that is not identical to a recorded version is also searched here, on this machine, with the same
 pattern rules the record uses (treecreeper_rules.py beside this script). With a lock file, risky patterns fail
@@ -53,7 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "1.2.3"   # the same as the plugin's; action/package.sh stops if they differ
+__version__ = "1.2.4"   # the same as the plugin's; action/package.sh stops if they differ
 
 # Antigravity keeps a workspace's skills in .agents/skills (.agent/skills before that) and its servers in
 # .agents/mcp_config.json; for a user, both sit under ~/.gemini/config, with plugins in a folder each beside them.
@@ -592,6 +594,38 @@ def confirmed(what: str, word: str, yes: bool) -> bool:
     return True
 
 
+def submit(api: str, url: str, as_json=False) -> int:
+    """Add one address to the public record. It is shown on a public page, so one that may hold a key is not sent."""
+    if url == ".":
+        print("treecreeper: give the address to add: `treecreeper submit https://...`", file=sys.stderr)
+        return 2
+    try:
+        address, _ = clean_url(url)
+        parts = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        print("treecreeper: that is not a web address", file=sys.stderr)
+        return 2
+    if parts.hostname in ("github.com", "www.github.com"):   # a branch or commit in the path can look like a key
+        address = urllib.parse.urlunsplit((parts.scheme, parts.hostname, parts.path, "", ""))
+    if "@" in parts.netloc or REMOVED in address:
+        print("treecreeper: that address holds a sign-in or something that looks like a key. Submitted addresses are public, "
+              "so nothing was sent", file=sys.stderr)
+        return 2
+    token = saved_token()
+    if not token or not token.startswith("tcu_"):
+        print("treecreeper: sign in first: run `treecreeper login`", file=sys.stderr)
+        return 1
+    status, got = raw_call(api, "/v1/submit", {"url": address}, token)
+    if status != 200:
+        print("treecreeper: %s" % plain(got.get("error") or status), file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(got, indent=1, ensure_ascii=False))
+        return 0
+    print("%s\n%s\nIts history: %s" % (plain(got.get("subject")), plain(got.get("message")), plain(got.get("lookup"))))
+    return 0
+
+
 def account(api: str, args) -> int:
     """logout, whoami and the organisation commands."""
     token = saved_token()
@@ -619,7 +653,8 @@ def account(api: str, args) -> int:
         if args.delete_account:
             if not confirmed("This deletes your Treecreeper account: your GitHub name and number, your sign-ins, your "
                              "memberships, your own account's view, any request you made for an organisation's view that "
-                             "is not on yet, and your usage counts.\nLists this machine sent to an "
+                             "is not on yet, the note of what you submitted, and your usage counts.\nWhat you submitted "
+                             "stays in the public record. Lists this machine sent to an "
                              "organisation stay in its view until 30 days after the last one.", "delete", args.yes):
                 return 2
             status, got = raw_call(api, "/v1/account/delete", {}, token)
@@ -1856,7 +1891,7 @@ def mcp_serve(api: str) -> int:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="treecreeper", description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["check", "approve", "lookup", "login", "logout", "whoami", "org", "hook", "mcp"])
+    parser.add_argument("command", choices=["check", "approve", "lookup", "login", "logout", "whoami", "org", "submit", "hook", "mcp"])
     parser.add_argument("target", nargs="?", default=".")
     parser.add_argument("--api", default=os.environ.get("TREECREEPER_API", "https://api.treecreeper.dev"))
     parser.add_argument("--json", action="store_true", help="print the full answer as JSON")
@@ -1907,6 +1942,8 @@ def main(argv=None):
         return login_key(args.api)
     if args.command == "login":
         return login(args.api, args.org, not args.no_browser, step="begin" if args.begin else "complete" if args.complete else None)
+    if args.command == "submit":
+        return submit(args.api, args.target, args.json)
     if args.command in ("logout", "whoami", "org"):
         return account(args.api, args)
     if args.command == "lookup":

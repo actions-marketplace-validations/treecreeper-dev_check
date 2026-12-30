@@ -295,6 +295,27 @@ has no security review in it. For those, use `treecreeper mcp` above.
 
 <!-- mcp-name: dev.treecreeper/treecreeper -->
 
+## Submit your own
+
+You can add a skill or a remote MCP server to the public record by its address. Sign in first, then give one address:
+
+```bash
+python3 treecreeper.py submit https://github.com/owner/repo
+```
+
+```bash
+python3 treecreeper.py submit https://mcp.example.com/mcp
+```
+
+A GitHub address can also be a folder, such as `https://github.com/owner/repo/tree/main/skills/pdf`. Either way the whole
+repository is read, from its default branch, and every folder with a `SKILL.md` is recorded. After the first read we go
+back to the same address at least once a day.
+
+The component and its change history become public on the [lookup pages](https://treecreeper.dev/lookup), and we do not remove
+components on request. Our reviews are not published, and `submit` does not show them. We keep your GitHub account number
+with the address and do not show it publicly. It is free, and one account can submit 20 addresses in 24 hours. The
+[submit page](https://treecreeper.dev/submit) does the same in a browser.
+
 ## For an organisation
 
 Organisation views are by request for now. A GitHub admin of the organisation signs in and asks for one:
