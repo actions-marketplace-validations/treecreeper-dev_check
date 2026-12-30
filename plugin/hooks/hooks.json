@@ -1,0 +1,22 @@
+{
+  "description": "Check this session's skills, plugins and MCP servers when it starts, and refuse tool calls to a server that is flagged.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/treecreeper.py\" hook session", "timeout": 30,
+           "statusMessage": "Checking skills, plugins and MCP servers"}
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__.*",
+        "hooks": [
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/treecreeper.py\" hook tool", "timeout": 5}
+        ]
+      }
+    ]
+  }
+}

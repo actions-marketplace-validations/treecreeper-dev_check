@@ -50,6 +50,10 @@ repository.
   `.opencode/skills`, `.gemini/skills` and `skills`.
 - Remote MCP servers named in `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`,
   `.gemini/settings.json`, `.claude/settings.json` and `.claude/settings.local.json`.
+- Servers started with `npx`, `uvx`, `pipx run` and the like. The check works out which npm or PyPI package the
+  command runs and looks that up: new versions, a new install script, a changed publisher, a known-malicious
+  listing.
+- Claude Code plugins enabled in `.claude/settings.json`, with their hooks, commands and bundled servers.
 
 For each one the run prints a line: whether the record has seen it, whether it changed, and what a review of the
 change said. A skill you have edited is not in the record, so it is searched on the runner with the same pattern
@@ -89,6 +93,8 @@ Flagged components are left out of the lock file, so they keep failing until you
 
 - The path of each file inside a skill folder, and a hash of each of those files.
 - MCP server addresses, with query strings and credentials removed.
+- The name and version of an npm or PyPI package that a server runs. Not the rest of the command.
+- The names of enabled plugins and the marketplaces they come from.
 - GitHub's identity token for the run, which names the repository. We keep the name of a public repository. For a
   private one we keep only GitHub's number for it.
 
@@ -102,9 +108,42 @@ files in this repository, and they use the standard library only.
 - One repository can run 30 checks a minute.
 - A flag means someone should read the change. It is not proof of an attack. Pattern rules give false alarms and a
   model can be wrong, which is why the run prints the text it is talking about.
-- Servers that run on your own machine are listed but their code is not examined.
+- A local server that is not a public npm or PyPI package is listed but its code is not examined.
 
 ## On your own machine
 
-`treecreeper.py` also runs locally (`python3 treecreeper.py check`), but a laptop has no GitHub identity, so it needs
-a token. Write to hello@treecreeper.dev for one.
+CI sees what a repository declares. Skills, plugins and servers set up for your own account are in no repository,
+so check them where they run.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/treecreeper-dev/check/v1/treecreeper.py
+```
+
+```bash
+python3 treecreeper.py login
+```
+
+```bash
+python3 treecreeper.py check --user
+```
+
+`login` shows a code to confirm on GitHub. It asks for nothing beyond your public profile, and what it saves is a
+Treecreeper token that can only look things up.
+
+## In Claude Code
+
+The plugin in [`plugin/`](plugin) runs the same check when a session starts and stays quiet unless something is
+flagged.
+
+```text
+/plugin marketplace add treecreeper-dev/check
+/plugin install treecreeper@treecreeper
+/treecreeper:login
+```
+
+## For an organisation
+
+An admin of a GitHub organisation can turn it on with `python3 treecreeper.py org <name> --enable`. After that,
+checks from its repositories, and from machines that set `TREECREEPER_REPORT_TO=<name>`, are gathered into one
+list of what the organisation's agents run, with a webhook alert when something in it is flagged or changes.
+`python3 treecreeper.py org <name> --open` shows it.

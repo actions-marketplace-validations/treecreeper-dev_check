@@ -1,0 +1,15 @@
+{
+  "name": "treecreeper",
+  "description": "Treecreeper's check for agent skills, plugins and MCP servers.",
+  "owner": {
+    "name": "Treecreeper",
+    "url": "https://treecreeper.dev"
+  },
+  "plugins": [
+    {
+      "name": "treecreeper",
+      "source": "./plugin",
+      "description": "Checks the skills, plugins and MCP servers in each session against Treecreeper's record of how they have changed, and warns when one is flagged."
+    }
+  ]
+}
