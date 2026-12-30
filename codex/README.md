@@ -43,7 +43,8 @@ version and your token. What a project check sends is listed under
 [What is sent](https://github.com/treecreeper-dev/check#what-is-sent). File contents, environment values and your prompts
 are not sent.
 
-The server is two Python files in `skills/check-before-install/scripts`. They use the standard library only and install
-nothing.
+The server is one Python file, `skills/check-before-install/scripts/treecreeper.py`. It uses the standard library only and
+installs nothing. This copy asks the record about each component. It does not search your local files for risky patterns,
+and a check says so; the command-line check and the GitHub Action do that as well.
 
 Report a security problem as described in [SECURITY.md](SECURITY.md).
