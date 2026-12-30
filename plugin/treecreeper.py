@@ -7,6 +7,8 @@
 
 In a GitHub Actions job with `permissions: id-token: write` no token is needed: the run proves which repository
 it is. Anywhere else the token is read from TREECREEPER_TOKEN, or from the file ~/.config/treecreeper/token.
+`treecreeper.py login` gets one by signing in with GitHub. If your company gave you a company key, run `login --key`
+and paste it when asked. The check then runs with no GitHub account.
 
 Options: --api URL (or TREECREEPER_API; default https://api.treecreeper.dev), --json, --strict, --user, --lock FILE,
 --no-wait (do not wait for components the record is reading for the first time; the wait is a minute at most),
@@ -29,6 +31,7 @@ Standard library only; Python 3.9 or later.
 """
 import argparse
 import datetime
+import getpass
 import hashlib
 import http.client
 import importlib.util
@@ -527,6 +530,27 @@ def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
     return 1
 
 
+def login_key(api: str) -> int:
+    """Use a company key on this machine. It is typed or piped in, never an argument, which shell history would keep."""
+    try:
+        key = (getpass.getpass("Company key: ") if sys.stdin and sys.stdin.isatty() else sys.stdin.readline() if sys.stdin else "").strip()
+    except (EOFError, KeyboardInterrupt):
+        key = ""
+    if not key.startswith("tcc_"):   # anything else may be some other secret, so it is not sent
+        print("treecreeper: %s, so nothing was saved" % ("that is not a company key; one starts with tcc_" if key else
+                                                         "no key was given"), file=sys.stderr)
+        return 1
+    status, got = raw_call(api, "/v1/whoami", None, key)
+    if status != 200 or not got.get("company"):
+        print("treecreeper: the key was not accepted, so nothing was saved: %s" % plain(got.get("error") or status), file=sys.stderr)
+        return 1
+    _private_write(TOKEN_FILE, key + "\n")
+    print("This machine now uses the company key for %s. No GitHub account is used." % plain(got["company"]))
+    if os.environ.get("TREECREEPER_TOKEN") not in (None, "", key):
+        print("Note: TREECREEPER_TOKEN is set to something else and is used first. Unset it to use this key.")
+    return 0
+
+
 def confirmed(what: str, word: str, yes: bool) -> bool:
     """Ask for a word to be typed before something is deleted. Never waits for an answer nobody can give."""
     if yes:
@@ -548,13 +572,31 @@ def confirmed(what: str, word: str, yes: bool) -> bool:
 def account(api: str, args) -> int:
     """logout, whoami and the organisation commands."""
     token = saved_token()
-    if not token or not token.startswith("tcu_"):
+    if not token or not token.startswith(("tcu_", "tcc_")):
         print("treecreeper: sign in first: run `treecreeper login`", file=sys.stderr)
         return 1
+    company = token.startswith("tcc_")
+    if args.command == "logout" and company:   # the key is the company's, so there is nothing to revoke
+        if args.delete_account:
+            print("treecreeper: there is no account to delete. This machine uses a company key and no GitHub account is "
+                  "signed in. `treecreeper logout` removes the key", file=sys.stderr)
+            return 1
+        if os.environ.get("TREECREEPER_TOKEN"):
+            print("treecreeper: the company key comes from TREECREEPER_TOKEN, so there is no file to remove. Unset it to "
+                  "stop using the key", file=sys.stderr)
+            return 1
+        try:
+            os.remove(os.path.expanduser(TOKEN_FILE))
+        except OSError as e:
+            print("treecreeper: the key could not be removed from %s (%s)" % (TOKEN_FILE, type(e).__name__), file=sys.stderr)
+            return 1
+        print("The company key was removed from this machine. It still works on your company's other machines.")
+        return 0
     if args.command == "logout":
         if args.delete_account:
             if not confirmed("This deletes your Treecreeper account: your GitHub name and number, your sign-ins, your "
-                             "memberships, your own account's view and your usage counts.\nLists this machine sent to an "
+                             "memberships, your own account's view, any request you made for an organisation's view that "
+                             "is not on yet, and your usage counts.\nLists this machine sent to an "
                              "organisation stay in its view until 30 days after the last one.", "delete", args.yes):
                 return 2
             status, got = raw_call(api, "/v1/account/delete", {}, token)
@@ -574,9 +616,14 @@ def account(api: str, args) -> int:
         if status != 200:
             print("treecreeper: %s" % plain(me.get("error") or status), file=sys.stderr)
             return 1
+        if company:
+            print("Checks run with the company key for %s. No GitHub account is signed in." % plain(me.get("company")))
+            return 0
         print("Signed in as %s." % plain(me.get("login")))
         for o in me.get("organisations") or []:
-            print("  %-30s %-7s %s" % (plain(o["login"]), o["role"], "on (%s)" % o["plan"] if o["on"] else "not turned on"))
+            print("  %-30s %-7s %s" % (plain(o["login"]), o["role"],
+                                      "requested" if o["plan"] == "requested" else
+                                      "on (%s)" % o["plan"] if o["on"] else "not turned on"))
         for name in me.get("expired") or []:
             print("  %-30s membership needs confirming again: run `treecreeper login --org %s`" % (plain(name), plain(name)))
         return 0
@@ -589,17 +636,20 @@ def account(api: str, args) -> int:
             print("treecreeper: --disable cannot be combined with --enable, --open or --webhook", file=sys.stderr)
             return 2
         if not confirmed("This turns off the view of %s and deletes the lists its repositories and machines sent, what "
-                         "changed in them, and its alert address. For an organisation we keep its GitHub number and "
-                         "the date its trial ends." % plain(org), org, args.yes):
+                         "changed in them, and its alert address. If the view was requested and is not on yet, the "
+                         "request is withdrawn and deleted." % plain(org), org, args.yes or company):   # refused by the server
             return 2
         status, got = raw_call(api, "/v1/org/disable", {"org": org}, token)
         if status != 200:
             print("treecreeper: %s" % plain(got.get("error") or status), file=sys.stderr)
             return 1
+        if got.get("withdrawn"):
+            print("The request for %s is withdrawn and deleted. Copies in backups are deleted after about a month." % plain(got.get("login")))
+            return 0
         print("The view of %s is off and %d list(s) were deleted. Copies in backups are deleted after about a month." % (
             plain(got.get("login")), got.get("lists_deleted") or 0))
         return 0
-    for path, body, wanted in (("/v1/org/enable", {"org": org}, args.enable),
+    for path, body, wanted in (("/v1/org/enable", {"org": org, "note": (args.note or "").strip()[:500]}, args.enable),
                                ("/v1/org/webhook", {"org": org, "url": args.webhook}, args.webhook is not None),
                                ("/v1/org/link", {"org": org}, args.open)):
         if not wanted:
@@ -608,9 +658,11 @@ def account(api: str, args) -> int:
         if status != 200:
             print("treecreeper: %s" % plain(got.get("error") or status), file=sys.stderr)
             return 1
-        if path.endswith("enable") and not got.get("open"):
-            print("%s is on, but its %s ended on %s, so checks are not kept for its view." % (
-                plain(got["login"]), "trial" if got["plan"] == "trial_ended" else "plan", (got.get("until") or "")[:10]))
+        if path.endswith("enable") and got["plan"] == "requested":
+            print(plain(got.get("message") or "The view for %s is requested and is not on yet." % got["login"]))
+        elif path.endswith("enable") and not got.get("open"):
+            print("The plan of %s ended on %s, so checks are not kept for its view." % (
+                plain(got["login"]), (got.get("until") or "")[:10]))
         elif path.endswith("enable"):
             print("%s is on (%s%s). Checks from its repositories are now kept for its view." % (
                 plain(got["login"]), got["plan"], " until %s" % got["until"][:10] if got.get("until") else ""))
@@ -634,6 +686,10 @@ def account(api: str, args) -> int:
         print(json.dumps(got, indent=1, ensure_ascii=False))
         return 0
     plan, view = got["organisation"], got["view"]
+    if plan["plan"] == "requested":
+        print("%s: requested on %s and not on yet. Organisation views are turned on by hand. If you want to say more, write to "
+              "hello@treecreeper.dev from the address you want a reply at." % (plain(plan["login"]), plain(plan.get("requested") or "")[:10]))
+        return 0
     print("%s: plan %s%s" % (plain(plan["login"]), plan["plan"], ", until %s" % plan["until"][:10] if plan.get("until") else ""))
     if not plan["open"]:
         print("%s component(s) in %s source(s): %s. The list needs a plan; `treecreeper org %s --open` shows how." % (
@@ -703,8 +759,17 @@ def hook_session(api: str, payload: dict, out=None) -> int:
         if approved is not None:
             apply_lock(rows, approved, base)
             apply_local([r for r in rows if in_project(r, base) or r["id"] in approved], approved)
+    except Refused:   # nothing was checked, and it will stay that way until someone acts: say so once a day
+        today, before = datetime.date.today().isoformat(), _read_json(state) or {}
+        if before.get("told_refused") == today:
+            return 0
+        save(dict(before, told_refused=today))   # what was blocked stays blocked
+        return say("Treecreeper could not check the skills, plugins and MCP servers in this session. %s" % (
+            "The company key on this machine was refused. Ask your company for a new one."
+            if (saved_token() or "").startswith("tcc_") else
+            "Your sign-in has ended or was refused. Run /treecreeper:login to sign in again."))
     except (SystemExit, Exception):
-        return 0   # the record could not be reached, or refused: say nothing and block nothing
+        return 0   # the record could not be reached: say nothing and block nothing
     bad = [r for r in rows if r["status"] in FAIL]
     blocked = {_tool_prefix(r["label"]): one_line(r)[:300] for r in rows
                if r["status"] == "flagged" and r["kind"] in ("server", "package")}
@@ -747,6 +812,10 @@ def hook_tool(payload: dict, out=None) -> int:
     return 0
 
 
+class Refused(SystemExit):
+    """The record refused the token: a sign-in that has ended, or a key that is wrong, expired or revoked."""
+
+
 def cannot_run(why: str, quiet=False):
     """End the run with exit code 2 and say why. Prints nothing when quiet."""
     if not quiet:
@@ -776,7 +845,7 @@ def call(api: str, path: str, body=None, quiet=False):
         if e.code == 404:
             return None
         if quiet:
-            sys.exit(2)
+            raise Refused(2) if e.code == 401 and token else SystemExit(2)
         hint = {401: NO_IDENTITY if IN_ACTIONS and not token else
                 " (run `treecreeper login` to sign in with GitHub)",
                 429: " (too many requests; wait a minute)"}.get(e.code, "")
@@ -788,7 +857,7 @@ def call(api: str, path: str, body=None, quiet=False):
         print("treecreeper: the record answered %d for %s%s" % (e.code, path.split("?")[0], hint), file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print("::error title=Treecreeper::The check could not run: the record answered %d.%s" % (e.code, hint))
-        sys.exit(2)
+        raise Refused(2) if e.code == 401 and token else SystemExit(2)
     except (urllib.error.URLError, OSError) as e:
         if quiet:
             sys.exit(2)
@@ -931,7 +1000,9 @@ def ask(api: str, skills, servers, report_to=None, quiet=False):
             "packages": [dict(s["package"], id=s["id"]) for s in servers if "package" in s],
             "plugins": [dict(s["plugin"], id=s["id"]) for s in servers if "plugin" in s]}
     if report_to:   # only when asked: this machine's list is kept for the organisation's view
-        body["report"] = {"org": report_to, "machine": machine_name()}
+        body["report"] = {"org": report_to}
+        if not (saved_token() or "").startswith("tcc_"):   # with a company key the list is refused, so leave the name out
+            body["report"]["machine"] = machine_name()
     if quiet:
         body["again"] = True
     answer = call(api, "/v1/check", body, **({"quiet": True} if quiet else {}))
@@ -1389,14 +1460,19 @@ def main(argv=None):
     parser.add_argument("--github", action="store_true", help="add GitHub Actions annotations, summary and outputs")
     parser.add_argument("--lock", help="lock file path (default: %s in the target folder)" % LOCK_NAME)
     parser.add_argument("--org", help="with login: also ask GitHub to confirm you belong to this organisation")
+    parser.add_argument("--key", action="store_true", help="with login: use a company key instead of a GitHub account; it is "
+                        "asked for, or read from standard input")
     parser.add_argument("--no-browser", action="store_true", help="with login: print the address, do not open it")
     parser.add_argument("--begin", action="store_true", help="with login: show the code and return without waiting")
     parser.add_argument("--complete", action="store_true", help="with login: wait for a code shown by --begin")
     parser.add_argument("--report-to", default=os.environ.get("TREECREEPER_REPORT_TO"), metavar="ORG",
                         help="with check: keep this list for the organisation's view (you must be signed in as a member)")
-    parser.add_argument("--enable", action="store_true", help="with org: turn the organisation on (GitHub admins only)")
+    parser.add_argument("--enable", action="store_true", help="with org: ask for the organisation's view, "
+                        "which we turn on by hand (GitHub admins only); your own account's view is on at once")
+    parser.add_argument("--note", metavar="TEXT", help="with org --enable: something to tell us with the request, such as how "
+                        "many people would use the view or an address to reply to (500 characters at most)")
     parser.add_argument("--disable", action="store_true",
-                        help="with org: turn its view off and delete what it holds (GitHub admins only)")
+                        help="with org: turn its view off and delete what it holds, or withdraw a request (GitHub admins only)")
     parser.add_argument("--delete-account", action="store_true", help="with logout: also delete your Treecreeper account")
     parser.add_argument("--yes", action="store_true", help="with --disable or --delete-account: do not ask to confirm")
     parser.add_argument("--open", action="store_true", help="with org: open its page in the browser")
@@ -1404,6 +1480,12 @@ def main(argv=None):
     args = parser.parse_intermixed_args(argv)
     if (args.delete_account and args.command != "logout") or (args.disable and args.command != "org"):
         parser.error("--delete-account goes with logout, and --disable with org")
+    if args.note is not None and not (args.command == "org" and args.enable):
+        parser.error("--note goes with org and --enable")
+    if args.key and (args.command != "login" or args.org or args.begin or args.complete):
+        parser.error("--key goes with login, without --org, --begin or --complete")
+    if args.key and args.target != ".":
+        parser.error("do not put the key on the command line, where shell history keeps it; run `login --key` and paste it when asked")
 
     if args.command == "hook":   # called by the agent plugin, with the event's details on standard input
         try:
@@ -1412,6 +1494,8 @@ def main(argv=None):
             payload = {}
         payload = payload if isinstance(payload, dict) else {}
         return hook_tool(payload) if args.target == "tool" else hook_session(args.api, payload)
+    if args.command == "login" and args.key:
+        return login_key(args.api)
     if args.command == "login":
         return login(args.api, args.org, not args.no_browser, step="begin" if args.begin else "complete" if args.complete else None)
     if args.command in ("logout", "whoami", "org"):

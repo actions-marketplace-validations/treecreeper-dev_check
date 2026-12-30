@@ -58,21 +58,43 @@ Signing in keeps your GitHub username and account number, and any organisation y
 you use it we keep how many checks ran, how many components they covered and how many were flagged. The component list
 itself is not kept unless you report to an organisation. Then the list and this machine's name are kept for the
 organisation's view with your GitHub username. A scheduled job deletes a list that has not arrived for 30 days, and
-the lists and history in a view 30 days after its trial or plan ends.
+the lists and history in a view 30 days after we end the view.
 
-To delete your account, run `python3 treecreeper.py logout --delete-account` in this folder. Your sign-ins, memberships and
-daily counts go with it. Lists you sent to an organisation stay in its view until 30 days after the last one. Copies in
-backups are deleted after about a month.
+To delete your account, run `python3 treecreeper.py logout --delete-account` in this folder. Your sign-ins, memberships,
+daily counts and any request for an organisation's view that is not on yet go with it. Lists you sent to an organisation
+stay in its view until 30 days after the last one. Copies in backups are deleted after about a month.
 
 What Treecreeper collects is described at <https://treecreeper.dev/#privacy>. Questions and security reports go to
 hello@treecreeper.dev.
 
+## With a company key
+
+A company that would rather not use GitHub accounts can write to hello@treecreeper.dev and ask for a company key. Every
+machine in the company uses the same key. Run this in this folder and paste the key when it asks:
+
+```bash
+python3 treecreeper.py login --key
+```
+
+Your company's device management can set `TREECREEPER_TOKEN` to the key instead, and then nobody has to run anything.
+Sessions are checked the same way as with a GitHub sign-in.
+
+We keep the company's name, when the key was last used, and for each day how many checks ran under the key, how many
+components they covered and how many were flagged. We keep nothing about the person or the machine. An organisation's
+view needs a GitHub sign-in, so lists from a machine with a company key are not kept for one.
+
+`python3 treecreeper.py logout` removes the key from a machine. If a key gets out, write to us and we will revoke it.
+
 ## For a team
 
-Set `TREECREEPER_REPORT_TO=<your GitHub organisation>` and each session's component list is kept for the
-organisation's view, so you can see what your people's agents run across laptops as well as repositories. An
-admin turns the organisation on once with `python3 treecreeper.py org <name> --enable`, and can turn it off and delete
-what it holds with `--disable`.
+An organisation's view shows what your people's agents run across laptops as well as repositories. Views are by request
+for now. An admin of the GitHub organisation signs in with `/treecreeper:login <organisation>` and runs
+`python3 treecreeper.py org <name> --enable` in this folder, or writes to hello@treecreeper.dev. We turn each view on by
+hand. With the request we keep the organisation's name and GitHub number, who asked, when, and the note if you add one
+with `--note`. `--disable` withdraws the request, or turns the view off, and deletes what it holds.
+
+Once the view is on, set `TREECREEPER_REPORT_TO=<your GitHub organisation>` and each session's component list is kept
+for it.
 
 Each person signs in with `/treecreeper:login <organisation>`. GitHub's answer that they belong counts for 30 days. After
 that their lists are not kept until they sign in that way again, and the session says so once a day.

@@ -1,7 +1,7 @@
 {
   "name": "treecreeper",
   "displayName": "Treecreeper",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "Checks the skills, plugins and MCP servers in each session against Treecreeper's record of how they have changed, and warns when one is flagged.",
   "author": {
     "name": "Treecreeper",

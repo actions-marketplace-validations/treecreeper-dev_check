@@ -105,9 +105,9 @@ A lock file that is damaged stops the check with an error.
 - GitHub's identity token for the run, which names the repository. We keep the name of a public repository. For a
   private one we keep only GitHub's number for it.
 
-If an admin has turned on the view for the account that owns the repository, we also keep the repository's name and
+If the account that owns the repository has its view on, we also keep the repository's name and
 the list above, so the view can show what the organisation runs. A scheduled job deletes a list that has not arrived
-for 30 days, and the lists and history in a view 30 days after its trial or plan ends. Otherwise nothing about a run is kept
+for 30 days, and the lists and history in a view 30 days after we end the view. Otherwise nothing about a run is kept
 beyond a daily count of checks, components and flagged components.
 
 File contents, headers, environment variables and prompts are never sent. The whole check is the two Python
@@ -146,6 +146,10 @@ each day you use it a count of checks, components and flagged components. A fold
 
 To delete your account and those counts, run `python3 treecreeper.py logout --delete-account`.
 
+A company that would rather not use GitHub accounts can ask for a company key by writing to hello@treecreeper.dev. Each
+machine then runs `python3 treecreeper.py login --key` once, and we keep the daily counts for the key and nothing about the
+person or the machine.
+
 ## In Claude Code
 
 The plugin in [`plugin/`](plugin) runs the same check when a session starts and stays quiet unless something is
@@ -159,8 +163,21 @@ flagged.
 
 ## For an organisation
 
-An admin of a GitHub organisation can turn it on with `python3 treecreeper.py org <name> --enable`. After that,
-checks from its repositories, and from machines that set `TREECREEPER_REPORT_TO=<name>`, are gathered into one
+Organisation views are by request for now. A GitHub admin of the organisation signs in and asks for one:
+
+```bash
+python3 treecreeper.py login --org <name>
+```
+
+```bash
+python3 treecreeper.py org <name> --enable --note "About 40 people. Reply to ann@example.com"
+```
+
+The note is optional. You can also write to hello@treecreeper.dev. We turn each view on by hand, and
+`python3 treecreeper.py org <name>` shows whether it is on. We keep the organisation's name and GitHub number, who
+asked, when, and the note. Until the view is on, no lists are kept for it.
+
+Once it is on, checks from its repositories, and from machines that set `TREECREEPER_REPORT_TO=<name>`, are gathered into one
 list of what the organisation's agents run, with a webhook alert when something in it is flagged or changes.
 `python3 treecreeper.py org <name> --open` shows it.
 
@@ -168,6 +185,6 @@ A machine that reports also sends its name, which is kept with the person's GitH
 from a machine, sign in with `python3 treecreeper.py login --org <name>`. GitHub's answer that you belong counts for 30
 days, then you run it again. Checks from repositories do not need this.
 
-An admin can turn the view off with `python3 treecreeper.py org <name> --disable`. That deletes its lists, history and
-webhook. We keep the organisation's GitHub number and the date its trial ends. Copies in backups are deleted after about
-a month.
+An admin can turn the view off, or withdraw a request, with `python3 treecreeper.py org <name> --disable`. That deletes
+its lists, history, webhook and the request, and nothing about the view is kept. A request that is still waiting is also
+deleted when the person who made it deletes their account. Copies in backups are deleted after about a month.
