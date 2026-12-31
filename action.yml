@@ -33,6 +33,12 @@ inputs:
       Nothing in the repository is changed. Flagged components are left out.
     required: false
     default: "false"
+  sarif-file:
+    description: >-
+      Also write what fails or warns to this file, as SARIF 2.1.0, for a later step to upload to GitHub code scanning.
+      Not written when approve is true.
+    required: false
+    default: ""
 outputs:
   result:
     description: pass or fail
@@ -59,6 +65,7 @@ runs:
         TC_STRICT: ${{ inputs.strict }}
         TC_LOCK: ${{ inputs.lock-file }}
         TC_APPROVE: ${{ inputs.approve }}
+        TC_SARIF: ${{ inputs.sarif-file }}
       run: |
         script="$GITHUB_ACTION_PATH/treecreeper.py"
         [ -f "$script" ] || script="$GITHUB_ACTION_PATH/../client/treecreeper.py"
@@ -69,5 +76,6 @@ runs:
           args=(check "$TC_PATH" --github)
           if [ "$TC_STRICT" = "true" ]; then args+=(--strict); fi
           if [ -n "$TC_LOCK" ]; then args+=(--lock "$TC_LOCK"); fi
+          if [ -n "$TC_SARIF" ]; then args+=(--sarif "$TC_SARIF"); fi
         fi
         python3 "$script" "${args[@]}"

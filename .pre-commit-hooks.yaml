@@ -1,0 +1,24 @@
+# Lets pre-commit (https://pre-commit.com) run the check. action/package.sh copies this file to the root of the public
+# repository as .pre-commit-hooks.yaml; pre-commit installs that repository as a Python package.
+- id: treecreeper
+  name: Treecreeper check
+  description: Checks the agent skills, plugins and MCP servers in the repository against the Treecreeper record.
+  # --pre-commit: being offline or not signed in does not stop a commit.
+  entry: treecreeper check --pre-commit
+  language: python
+  pass_filenames: false
+  # The check reads the whole repository, but only needs to run when one of the files it looks at is in the commit.
+  files: |
+    (?x)^(
+      (\.(claude|agents|agent|cursor|codex|github|opencode|gemini|kiro)/)?skills/.*|
+      \.?mcp\.json|
+      \.(cursor|vscode|kiro/settings)/mcp\.json|
+      \.agents/mcp_config\.json|
+      \.gemini/settings\.json|
+      \.claude/settings(\.local)?\.json|
+      \.codex/config\.toml|
+      (\.opencode/)?opencode\.jsonc?|
+      treecreeper\.lock\.json
+    )$
+  # A passing hook is silent otherwise, and nobody would see that nothing was compared, or a warning.
+  verbose: true

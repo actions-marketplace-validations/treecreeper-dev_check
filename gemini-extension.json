@@ -1,6 +1,6 @@
 {
   "name": "treecreeper",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "description": "Checks a project's agent skills and MCP servers against Treecreeper's record of how they have changed.",
   "mcpServers": {
     "treecreeper": {

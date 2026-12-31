@@ -22,7 +22,7 @@ Leave out keys, tokens, passwords and environment values.
 
 Call `lookup_component` on the `treecreeper` MCP server, once for each component. Set `kind` to `skill`, `server`, `npm` or `pypi`, and `name` to the name you found. Add `version` only for a package with a pinned version.
 
-If the user asks about a whole project, call `check_project` with the full path of the project folder instead. It does not read MCP servers set up in Codex's own `config.toml`. Look those up one at a time.
+If the user asks about a whole project, call `check_project` with the full path of the project folder instead. It reads the project's `.codex/config.toml` too. Set `include_user_setup` to true to include `~/.codex/config.toml` and the rest of what is set up for the user's account. If a file is listed as not read, look its servers up one at a time.
 
 If the `treecreeper` tools are not there at all, the skill was installed without its plugin. Use the client in this skill's `scripts` folder instead:
 
