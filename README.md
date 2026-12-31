@@ -282,6 +282,10 @@ In Claude Code:
 claude mcp add --transport http treecreeper-record https://api.treecreeper.dev/mcp
 ```
 
+In Kiro, press the button:
+
+[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=treecreeper-record&config=%7B%22url%22%3A%22https%3A%2F%2Fapi.treecreeper.dev%2Fmcp%22%7D)
+
 Other clients take the address as a Streamable HTTP server.
 
 | Tool | What it does |
@@ -315,6 +319,12 @@ The component and its change history become public on the [lookup pages](https:/
 components on request. Our reviews are not published, and `submit` does not show them. We keep your GitHub account number
 with the address and do not show it publicly. It is free, and one account can submit 20 addresses in 24 hours. The
 [submit page](https://treecreeper.dev/submit) does the same in a browser.
+
+## Help and privacy
+
+For help, write to hello@treecreeper.dev or [open an issue](https://github.com/treecreeper-dev/check/issues). To report a
+security problem, see [SECURITY.md](SECURITY.md). What we store, and for how long, is in the
+[privacy policy](https://treecreeper.dev/privacy).
 
 ## For an organisation
 
