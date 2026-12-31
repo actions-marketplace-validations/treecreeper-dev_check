@@ -12,7 +12,7 @@ plus the skills, plugins and servers set up for your own account, which no repos
 ```
 
 It needs `python3` on the path. Sign-in is with GitHub: you confirm a short code in the browser, and what is saved
-on your machine is a Treecreeper token for looking things up and managing your account.
+on your computer is a Treecreeper token for looking things up and managing your account.
 
 ## What it does
 
@@ -78,7 +78,7 @@ To delete your account, run `python3 treecreeper.py logout --delete-account` in 
 daily counts and any request for an organisation's view that is not on yet go with it. Lists you sent to an organisation
 stay in its view until 30 days after the last one. Copies in backups are deleted after about a month.
 
-What Treecreeper collects is described at <https://treecreeper.dev/#privacy>. Questions and security reports go to
+What Treecreeper collects is described at <https://treecreeper.dev/privacy>. Questions and security reports go to
 hello@treecreeper.dev.
 
 ## With a company key

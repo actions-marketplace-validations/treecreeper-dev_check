@@ -11,7 +11,8 @@
 
 In a GitHub Actions job with `permissions: id-token: write` no token is needed: the run proves which repository
 it is. Anywhere else the token is read from TREECREEPER_TOKEN, or from the file ~/.config/treecreeper/token.
-`treecreeper.py login` gets one by signing in with GitHub. If your company gave you a company key, run `login --key`
+`treecreeper.py login` gets one by signing in with GitHub. Without one, `check` lists what it finds and searches skill
+files for risky patterns on this computer, sends nothing and exits with 2. If your company gave you a company key, run `login --key`
 and paste it when asked. The check then runs with no GitHub account.
 
 Options: --api URL (or TREECREEPER_API; default https://api.treecreeper.dev), --json, --strict, --user, --lock FILE,
@@ -47,6 +48,7 @@ import os
 import queue
 import re
 import secrets
+import shlex
 import socket
 import sys
 import threading
@@ -55,21 +57,21 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "1.2.4"   # the same as the plugin's; action/package.sh stops if they differ
+__version__ = "1.2.5"   # the same as the plugin's; action/package.sh stops if they differ
 
 # Antigravity keeps a workspace's skills in .agents/skills (.agent/skills before that) and its servers in
 # .agents/mcp_config.json; for a user, both sit under ~/.gemini/config, with plugins in a folder each beside them.
 SKILL_ROOTS = [".claude/skills", ".agents/skills", ".agent/skills", ".cursor/skills", ".codex/skills",
-               ".github/skills", ".opencode/skills", ".gemini/skills", "skills"]
+               ".github/skills", ".opencode/skills", ".gemini/skills", ".kiro/skills", "skills"]
 MCP_FILES = [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".agents/mcp_config.json",
-             ".gemini/settings.json", ".claude/settings.json", ".claude/settings.local.json"]
+             ".gemini/settings.json", ".kiro/settings/mcp.json", ".claude/settings.json", ".claude/settings.local.json"]
 USER_SKILL_ROOTS = ["~/.claude/skills", "~/.agents/skills", "~/.codex/skills", "~/.cursor/skills",
                     "~/.gemini/config/skills", "~/.gemini/skills", "~/.gemini/antigravity/skills",
-                    "~/.gemini/antigravity-cli/skills", "~/.gemini/config/plugins"]
+                    "~/.gemini/antigravity-cli/skills", "~/.gemini/config/plugins", "~/.kiro/skills", "~/.copilot/skills"]
 # A name with * in it stands for every file that matches: one mcp_config.json for each Antigravity plugin.
 USER_MCP_FILES = ["~/.claude.json", "~/.cursor/mcp.json", "~/.gemini/settings.json",
                   "~/.gemini/config/mcp_config.json", "~/.gemini/antigravity/mcp_config.json",
-                  "~/.gemini/config/plugins/*/mcp_config.json",
+                  "~/.gemini/config/plugins/*/mcp_config.json", "~/.kiro/settings/mcp.json", "~/.copilot/mcp-config.json",
                   "~/Library/Application Support/Claude/claude_desktop_config.json"]
 IGNORED = {".DS_Store", "Thumbs.db", ".git", "__pycache__", "node_modules", ".venv"}
 SETTINGS_FILES = [".claude/settings.json", ".claude/settings.local.json"]
@@ -455,6 +457,22 @@ TOKEN_FILE = "~/.config/treecreeper/token"
 TIMEOUT = 60
 
 
+def typed(args: str) -> str:
+    """How to type a Treecreeper command for the way this copy was started, so what we tell someone to run works."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if args == "login" and os.path.isfile(os.path.join(here, "commands", "login.md")):
+        return "/treecreeper:login"   # the copy inside the Claude Code plugin
+    started = sys.argv[0] if sys.argv else ""
+    if os.path.basename(started) == "treecreeper.py":
+        return "python3 %s %s" % (shlex.quote(started), args)
+    where = sys.prefix.replace("\\", "/")
+    if "/archive-v" in where or "/environments-v" in where:   # uvx runs from uv's cache; `uv tool install` does not
+        return "uvx treecreeper " + args
+    if "/pipx/" in where and "/venvs/" not in where:
+        return "pipx run treecreeper " + args
+    return "treecreeper " + args
+
+
 def saved_token():
     token = os.environ.get("TREECREEPER_TOKEN")
     if not token:
@@ -508,7 +526,7 @@ def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
     if step == "complete":
         start = _read_json(os.path.expanduser(PENDING_LOGIN))
         if not start.get("handle") or start.get("until", 0) < time.time():
-            print("treecreeper: no sign-in is waiting; start one with `treecreeper login`", file=sys.stderr)
+            print("treecreeper: no sign-in is waiting; start one with `%s`" % typed("login"), file=sys.stderr)
             return 1
         deadline = min(start["until"], time.time() + 110)
     else:
@@ -547,11 +565,13 @@ def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
                                                         plain(done["org"].get("login"))))
         if done.get("org_error"):
             print("Note: %s." % plain(done["org_error"]))
+        if not typed("login").startswith("/"):   # in the plugin, sessions are checked from here on
+            print("To check your AI setup now, run: %s" % typed("check --user"))
         return 0
     if step == "complete" and time.time() < start["until"]:
         print("Still waiting for the code to be confirmed on GitHub.")
         return 3
-    print("treecreeper: the code expired before it was confirmed; run `treecreeper login` again", file=sys.stderr)
+    print("treecreeper: the code expired before it was confirmed; run `%s` again" % typed("login"), file=sys.stderr)
     return 1
 
 
@@ -613,7 +633,7 @@ def submit(api: str, url: str, as_json=False) -> int:
         return 2
     token = saved_token()
     if not token or not token.startswith("tcu_"):
-        print("treecreeper: sign in first: run `treecreeper login`", file=sys.stderr)
+        print("treecreeper: sign in first: run `%s`" % typed("login"), file=sys.stderr)
         return 1
     status, got = raw_call(api, "/v1/submit", {"url": address}, token)
     if status != 200:
@@ -630,7 +650,7 @@ def account(api: str, args) -> int:
     """logout, whoami and the organisation commands."""
     token = saved_token()
     if not token or not token.startswith(("tcu_", "tcc_")):
-        print("treecreeper: sign in first: run `treecreeper login`", file=sys.stderr)
+        print("treecreeper: sign in first: run `%s`" % typed("login"), file=sys.stderr)
         return 1
     company = token.startswith("tcc_")
     if args.command == "logout" and company:   # the key is the company's, so there is nothing to revoke
@@ -683,7 +703,7 @@ def account(api: str, args) -> int:
                                       "requested" if o["plan"] == "requested" else
                                       "on (%s)" % o["plan"] if o["on"] else "not turned on"))
         for name in me.get("expired") or []:
-            print("  %-30s membership needs confirming again: run `treecreeper login --org %s`" % (plain(name), plain(name)))
+            print("  %-30s membership needs confirming again: run `%s`" % (plain(name), typed("login --org " + plain(name))))
         return 0
     org = args.target if args.target != "." else None
     if not org:
@@ -907,13 +927,15 @@ def call(api: str, path: str, body=None, quiet=False):
         if quiet:
             raise stop
         hint = {401: NO_IDENTITY if IN_ACTIONS and not token else
-                " (run `treecreeper login` to sign in with GitHub)",
+                ". Sign in with GitHub first: %s" % typed("login"),
                 429: " (too many requests; wait a minute)"}.get(e.code, "")
         if e.code == 401 and token:
             try:
                 hint = " (%s)" % plain(str(json.loads(e.read(2000)).get("error"))[:120])
             except Exception:
                 pass
+            if not token.startswith("tcc_") and not IN_ACTIONS:
+                hint += ". To sign in again, run: %s" % typed("login")
         print("treecreeper: the record answered %d for %s%s" % (e.code, path.split("?")[0], hint), file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print("::error title=Treecreeper::The check could not run: the record answered %d.%s" % (e.code, hint))
@@ -945,6 +967,9 @@ def gather(base: str, user: bool):
         s["files"] = shell_files(s["path"]) if s.get("what") == "plugin" else skill_files(s["path"])
         s["fingerprint"] = fingerprint(s["files"])
     return skills, servers + named
+
+
+NO_RULES = "treecreeper_rules.py is not beside this script; get it from https://github.com/treecreeper-dev/check"
 
 
 def load_rules():
@@ -1382,9 +1407,10 @@ def record_line(record) -> str:
     return text
 
 
-def show(rows, missing, record, lock_used):
+def show(rows, missing, record, lock_used, user=True):
     if not rows:
-        print("No skills, plugins, MCP servers or packages found here.")
+        print("No skills, plugins, MCP servers or packages found here.%s" % (
+            "" if user else " Add --user to check what is set up for your own account too."))
         return
     width = max(len(r["label"]) for r in rows)
     for r in sorted(rows, key=_order):
@@ -1410,11 +1436,41 @@ def show(rows, missing, record, lock_used):
     for r in rows:
         counts[word(r)] = counts.get(word(r), 0) + 1
     print("\n%d component(s): %s%s" % (len(rows), ", ".join("%d %s" % (n, k) for k, n in sorted(counts.items())),
-                                      "" if lock_used else "  (no lock file: run `approve` to pin what is here)"))
+                                      "" if lock_used else "  (nothing approved yet)"))
     if counts.get("warning"):
         print("Risky patterns do not fail the check until there is a lock file. Read them before you run `approve`.")
+    if not lock_used and not IN_ACTIONS:
+        print("To save this list as approved, run `%s`. Later checks then fail when something changes or is new." % typed("approve"))
     if record:
         print(record_line(record))
+
+
+def show_local(skills, servers, user):
+    """What a check can say before sign-in: what is here, and risky patterns in skill files. Nothing is sent."""
+    rules, rows = load_rules(), []
+    for s in skills:
+        found = local_scan(rules, s["path"], s["files"]) if rules and s.get("what", "skill") == "skill" else []
+        text = "%d file(s)" % len(s["files"])
+        if found:
+            text = "risky pattern(s) in its files; read them"
+        rows.append(("warning" if found else "found", s.get("what") or "skill", s["label"] if "label" in s else s["name"], text, found))
+    for s in servers:
+        p = s.get("package") or {}
+        kind = "package" if p else "server" if "url" in s else s.get("kind") or s.get("what") or "server"
+        text = s.get("url") or "%s %s %s" % (p.get("ecosystem"), p.get("name"), p.get("version") or "(newest)") if p or "url" in s else "runs on this computer"
+        rows.append(("found", kind, s["label"], text, []))
+    if not rows:
+        return show([], [], None, True, user)
+    width = max(len(plain(r[2])) for r in rows)
+    for state, kind, label, text, found in sorted(rows, key=lambda r: (r[0] == "found", r[1], r[2])):
+        print("%-12s %-7s %-*s  %s" % (state, kind, width, plain(label), plain(text)))
+        for f in found[:4]:
+            print("%-12s        - %s (severity %s) %s:%s  %s" % ("", f["rule"], f["severity"], plain(f["file"]), f["line"], plain(f["excerpt"])[:140]))
+    print("\n%d component(s) found." % len(rows))
+    if any(r[4] for r in rows):
+        print("A pattern is a reason to read the file, not proof of harm. A skill about security often matches its own examples.")
+    if not rules:
+        print("Skill files were not searched for risky patterns, because %s." % NO_RULES)
 
 
 def _order(r):
@@ -1736,8 +1792,10 @@ def _sign_in_step() -> str:
     root = os.environ.get("CLAUDE_PLUGIN_ROOT")
     if root and os.path.realpath(root) == os.path.dirname(os.path.realpath(__file__)):
         return "Ask the user to run `/treecreeper:login` once to sign in with GitHub, then try again."
-    return ("Ask the user to sign in once in a terminal with `uvx --from git+https://github.com/treecreeper-dev/check "
-            "treecreeper login`, or `python3 treecreeper.py login` if they have the file.")
+    step = "Ask the user to sign in once in a terminal with `uvx treecreeper login`"
+    if os.path.basename(sys.argv[0]) == "treecreeper.py":
+        step += ", or with `python3 %s login`" % shlex.quote(os.path.realpath(__file__))
+    return step + "."
 
 
 def mcp_call(api: str, name: str, given: dict) -> dict:
@@ -1746,7 +1804,7 @@ def mcp_call(api: str, name: str, given: dict) -> dict:
     try:
         _mcp_arguments(next(t for t in MCP_TOOLS if t["name"] == name), given)
         if not saved_token():   # the record would refuse it, so nothing about the project is sent
-            raise ToolError("Nothing was looked up: this machine is not signed in to Treecreeper. " + _sign_in_step())
+            raise ToolError("Nothing was looked up: this computer is not signed in to Treecreeper. " + _sign_in_step())
         with contextlib.redirect_stderr(said):
             lines, data = (mcp_check if name == "check_project" else mcp_lookup)(api, given)
         return {"content": [{"type": "text", "text": "\n".join(plain(x) for x in lines)}],
@@ -1760,7 +1818,7 @@ def mcp_call(api: str, name: str, given: dict) -> dict:
                 "the company key on this machine was refused. Ask your company for a new one."
                 if (saved_token() or "").startswith("tcc_") else "the saved sign-in has ended or was refused. " + sign_in)
         elif getattr(e, "http", None) == 401:
-            why = "Nothing was looked up: this machine is not signed in to Treecreeper. " + sign_in
+            why = "Nothing was looked up: this computer is not signed in to Treecreeper. " + sign_in
         else:
             why = "Nothing was looked up: " + (said.getvalue().strip().replace("treecreeper: ", "") or "the record did not answer")
     except Exception as e:
@@ -1889,10 +1947,26 @@ def mcp_serve(api: str) -> int:
     return 0
 
 
+COMMANDS = """commands:
+  check [folder]     check the skills and MCP servers in a folder; --user adds the ones set up for your account
+  approve [folder]   save what is there now as approved, in treecreeper.lock.json
+  lookup <name>      history of one MCP server (its address) or skill (owner/repo:folder)
+  login              sign in with GitHub, or with a company key: login --key
+  logout             sign out on this computer
+  whoami             show who is signed in
+  submit <address>   add your skill repository or MCP server to the public record
+  org <name>         see or set up an organisation's view
+  mcp                run as an MCP server, for an AI agent to use"""
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="treecreeper", description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["check", "approve", "lookup", "login", "logout", "whoami", "org", "submit", "hook", "mcp"])
-    parser.add_argument("target", nargs="?", default=".")
+    parser = argparse.ArgumentParser(prog="treecreeper", usage="treecreeper <command> [options]", epilog=COMMANDS,
+                                     description="Check the skills and MCP servers you use, and see when one changes.",
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", nargs="?", help=argparse.SUPPRESS,
+                        choices=["check", "approve", "lookup", "login", "logout", "whoami", "org", "submit", "hook", "mcp"])
+    parser.add_argument("--version", action="version", version="treecreeper " + __version__)
+    parser.add_argument("target", nargs="?", default=".", help=argparse.SUPPRESS)
     parser.add_argument("--api", default=os.environ.get("TREECREEPER_API", "https://api.treecreeper.dev"))
     parser.add_argument("--json", action="store_true", help="print the full answer as JSON")
     parser.add_argument("--strict", action="store_true", help="also fail on unknown, modified, behind and unreviewed")
@@ -1920,6 +1994,10 @@ def main(argv=None):
     parser.add_argument("--open", action="store_true", help="with org: open its page in the browser")
     parser.add_argument("--webhook", metavar="URL", help="with org: send alerts to this address ('' turns them off)")
     args = parser.parse_intermixed_args(argv)
+    if args.command is None:
+        print("Treecreeper checks the skills and MCP servers you use, and tells you when one changes.\n\n%s\n\n"
+              "Start with: %s\nAll options: %s" % (COMMANDS, typed("check --user"), typed("--help")))
+        return 2
     if (args.delete_account and args.command != "logout") or (args.disable and args.command != "org"):
         parser.error("--delete-account goes with logout, and --disable with org")
     if args.note is not None and not (args.command == "org" and args.enable):
@@ -1946,6 +2024,16 @@ def main(argv=None):
         return submit(args.api, args.target, args.json)
     if args.command in ("logout", "whoami", "org"):
         return account(args.api, args)
+    if args.command == "lookup" and args.target == ".":
+        parser.error("say what to look up: an MCP server's address, or a skill as owner/repo:folder")
+    if args.command == "lookup" and sys.stdout.isatty() and not args.json:   # a person; anything else gets the JSON
+        try:
+            lines, got = mcp_lookup(args.api, {"kind": "server" if args.target.startswith(("http://", "https://")) else "skill",
+                                               "name": args.target})
+        except ToolError as e:
+            cannot_run(str(e))
+        print("\n".join(plain(x) for x in lines))
+        return 0 if got["on_record"] else 1
     if args.command == "lookup":
         if args.target.startswith(("http://", "https://")):
             address, stripped = clean_url(args.target)
@@ -1975,13 +2063,20 @@ def main(argv=None):
         if approved is None and args.lock:
             cannot_run("the lock file %s is not there. Run `approve` with the same --lock to write it" % lock_path)
     skills, servers = gather(base, args.user)
+    if not saved_token() and not IN_ACTIONS:
+        if args.command == "check" and not args.json:
+            show_local(skills, servers, args.user)
+            print("", flush=True)
+        print("Not signed in, so nothing was sent and nothing was compared with the record.\nTo see what has changed and what "
+              "is flagged, sign in with GitHub (free) and run this again:\n\n  %s" % typed("login"), file=sys.stderr)
+        return 2
     rows, record = ask_and_wait(args.api, skills, servers, args.report_to if args.command == "check" else None,
                                 not args.no_wait)
     rules = load_rules()
     if rules:
         add_local_findings(rules, skills, rows)
     else:
-        print("treecreeper: the rules file is missing, so local files were NOT searched for risky patterns", file=sys.stderr)
+        print("treecreeper: local files were NOT searched for risky patterns, because %s" % NO_RULES, file=sys.stderr)
         if args.github:
             print("::warning title=Treecreeper::The rules file is missing, so local files were not searched for risky patterns.")
 
@@ -2021,7 +2116,7 @@ def main(argv=None):
         print("::%s::" % stop, flush=True)
         github_report(rows, missing, record, failing, approved is not None)
     else:
-        show(rows, missing, record, approved is not None)
+        show(rows, missing, record, approved is not None, args.user)
     return 1 if any(r["status"] in failing for r in rows) else 0
 
 

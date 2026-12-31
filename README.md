@@ -47,10 +47,10 @@ repository.
 ## What it looks at
 
 - Skill folders in `.claude/skills`, `.agents/skills`, `.agent/skills`, `.cursor/skills`, `.codex/skills`,
-  `.github/skills`, `.opencode/skills`, `.gemini/skills` and `skills`.
+  `.github/skills`, `.opencode/skills`, `.gemini/skills`, `.kiro/skills` and `skills`.
 - Remote MCP servers named in `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`,
-  `.agents/mcp_config.json`, `.gemini/settings.json`, `.claude/settings.json` and `.claude/settings.local.json`.
-- That covers Claude Code, Cursor, VS Code, Codex, OpenCode, Gemini CLI and Antigravity. On your own machine,
+  `.agents/mcp_config.json`, `.gemini/settings.json`, `.kiro/settings/mcp.json`, `.claude/settings.json` and `.claude/settings.local.json`.
+- That covers Claude Code, Cursor, VS Code, Codex, OpenCode, Gemini CLI, Antigravity and Kiro. On your own computer,
   `--user` adds what is set up for your account, such as Antigravity's `~/.gemini/config/mcp_config.json`, its
   `~/.gemini/config/skills` and its installed plugins.
 - Servers started with `npx`, `uvx`, `pipx run` and the like. The check works out which npm or PyPI package the
@@ -125,49 +125,45 @@ files in this repository, and they use the standard library only.
   model can be wrong, which is why the run prints the text it is talking about.
 - A local server that is not a public npm or PyPI package is listed but its code is not examined.
 
-## On your own machine
+## On your own computer
 
 CI sees what a repository declares. Skills, plugins and servers set up for your own account are in no repository,
-so check them where they run.
+so check them where they run. With [uv](https://docs.astral.sh/uv/) installed there is nothing to download:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/treecreeper-dev/check/v1/treecreeper.py
+uvx treecreeper check --user
 ```
 
+Before you sign in, this lists what it finds and searches your skill files for risky patterns. Nothing is sent. To compare
+the list with the record, sign in once and run the check again:
+
 ```bash
-python3 treecreeper.py login
+uvx treecreeper login
+```
+
+`pipx run treecreeper` works the same way. Without either, download the two files and use `python3`:
+
+```bash
+curl -fsSLO "https://raw.githubusercontent.com/treecreeper-dev/check/v1/{treecreeper,treecreeper_rules}.py"
 ```
 
 ```bash
 python3 treecreeper.py check --user
 ```
 
+Wherever this page says `treecreeper`, type it the way you started it: `uvx treecreeper`, `pipx run treecreeper` or
+`python3 treecreeper.py`.
+
 `login` shows a code to confirm on GitHub. It asks for nothing beyond your public profile, and what it saves is a
 Treecreeper token for looking things up and managing your account. We keep your GitHub username and account number, and for
 each day you use it a count of checks, components and flagged components. A folder in your home folder is named from
 `~`, so your computer's username is not sent.
 
-To delete your account and those counts, run `python3 treecreeper.py logout --delete-account`.
+To delete your account and those counts, run `treecreeper logout --delete-account`.
 
 A company that would rather not use GitHub accounts can ask for a company key by writing to hello@treecreeper.dev. Each
-machine then runs `python3 treecreeper.py login --key` once, and we keep the daily counts for the key and nothing about the
-person or the machine.
-
-### Run it with uvx or pipx
-
-The repository is also a Python package, so either of these runs the check without downloading a file by hand.
-Nothing else is installed.
-
-```bash
-uvx --from git+https://github.com/treecreeper-dev/check@v1 treecreeper check --user
-```
-
-```bash
-pipx run --spec git+https://github.com/treecreeper-dev/check@v1 treecreeper check --user
-```
-
-The command is then `treecreeper` wherever this page says `python3 treecreeper.py`, so you sign in with
-`treecreeper login`.
+computer then runs `treecreeper login --key` once, and we keep the daily counts for the key and nothing about the
+person or the computer.
 
 ## In Claude Code
 
@@ -205,12 +201,12 @@ codex plugin marketplace add treecreeper-dev/check
 codex plugin add treecreeper@treecreeper
 ```
 
-It needs `python3` on the path. Sign in once with the `treecreeper login` command in the next section. The check does not
+It needs `python3` on the path. Sign in once with `uvx treecreeper login`. The check does not
 read MCP servers set up in Codex's own `config.toml`.
 
 ## MCP server
 
-`treecreeper mcp` runs the check as an MCP server on your own machine, so an agent can call it as a tool. It speaks MCP
+`treecreeper mcp` runs the check as an MCP server on your own computer, so an agent can call it as a tool. It speaks MCP
 over standard input and output.
 
 The [Claude Code plugin](#in-claude-code) includes this server. Install the plugin and run `/treecreeper:login`, and there is
@@ -222,13 +218,13 @@ For other clients, or Claude Code without the plugin, set it up by hand.
 [uv](https://docs.astral.sh/uv/) needs to be installed for the commands below. Sign in once first:
 
 ```bash
-uvx --from git+https://github.com/treecreeper-dev/check treecreeper login
+uvx treecreeper login
 ```
 
 In Claude Code without the plugin:
 
 ```bash
-claude mcp add treecreeper -- uvx --from git+https://github.com/treecreeper-dev/check treecreeper mcp
+claude mcp add treecreeper -- uvx treecreeper mcp
 ```
 
 Or in a project's `.mcp.json`:
@@ -239,24 +235,33 @@ Or in a project's `.mcp.json`:
     "treecreeper": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/treecreeper-dev/check", "treecreeper", "mcp"]
+      "args": ["treecreeper", "mcp"]
     }
   }
 }
 ```
 
-Other clients that read an `mcpServers` block take this:
+Cursor, VS Code, Antigravity, Kiro and other clients that read an `mcpServers` block take this:
 
 ```json
 {
   "mcpServers": {
     "treecreeper": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/treecreeper-dev/check", "treecreeper", "mcp"]
+      "args": ["treecreeper", "mcp"]
     }
   }
 }
 ```
+
+That block goes in the file for your tool. VS Code also needs `"type": "stdio"`, as in the block for Claude Code above.
+
+| Tool | For every project | For one project |
+| --- | --- | --- |
+| Cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
+| VS Code | `~/.copilot/mcp-config.json` | `.mcp.json` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` |
+| Kiro | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` |
 
 It has two tools:
 
@@ -274,7 +279,7 @@ A component with no flag is not proven safe. The record can miss things.
 ### Hosted endpoint
 
 The change history on the [public lookup pages](https://treecreeper.dev/lookup) is also an MCP server at
-`https://api.treecreeper.dev/mcp`. It needs no sign-in and nothing installed, and it reads no files on your machine.
+`https://api.treecreeper.dev/mcp`. It needs no sign-in and nothing installed, and it reads no files on your computer.
 
 In Claude Code:
 
@@ -304,11 +309,11 @@ has no security review in it. For those, use `treecreeper mcp` above.
 You can add a skill or a remote MCP server to the public record by its address. Sign in first, then give one address:
 
 ```bash
-python3 treecreeper.py submit https://github.com/owner/repo
+uvx treecreeper submit https://github.com/owner/repo
 ```
 
 ```bash
-python3 treecreeper.py submit https://mcp.example.com/mcp
+uvx treecreeper submit https://mcp.example.com/mcp
 ```
 
 A GitHub address can also be a folder, such as `https://github.com/owner/repo/tree/main/skills/pdf`. Either way the whole
@@ -319,6 +324,21 @@ The component and its change history become public on the [lookup pages](https:/
 components on request. Our reviews are not published, and `submit` does not show them. We keep your GitHub account number
 with the address and do not show it publicly. It is free, and one account can submit 20 addresses in 24 hours. The
 [submit page](https://treecreeper.dev/submit) does the same in a browser.
+
+## Badge
+
+Every component in the record has a badge for its README. It shows the date we first recorded it, or how often it has changed
+and when it last did. It links to the component's lookup page, which has the exact text to paste:
+
+```markdown
+[![Treecreeper record](https://treecreeper.dev/badge/skills/OWNER/REPO.svg)](https://treecreeper.dev/skills/OWNER/REPO)
+```
+
+For one skill, add its folder to both addresses. For a server, use `servers/` and its name in place of `skills/OWNER/REPO`.
+The badge reports change. It doesn't show that a component is safe.
+
+If you publish a skill or a server, you can claim it on your [account page](https://treecreeper.dev/account). Claims are not
+public.
 
 ## Help and privacy
 
@@ -331,25 +351,25 @@ security problem, see [SECURITY.md](SECURITY.md). What we store, and for how lon
 Organisation views are by request for now. A GitHub admin of the organisation signs in and asks for one:
 
 ```bash
-python3 treecreeper.py login --org <name>
+uvx treecreeper login --org <name>
 ```
 
 ```bash
-python3 treecreeper.py org <name> --enable --note "About 40 people. Reply to ann@example.com"
+uvx treecreeper org <name> --enable --note "About 40 people. Reply to ann@example.com"
 ```
 
 The note is optional. You can also write to hello@treecreeper.dev. We turn each view on by hand, and
-`python3 treecreeper.py org <name>` shows whether it is on. We keep the organisation's name and GitHub number, who
+`uvx treecreeper org <name>` shows whether it is on. We keep the organisation's name and GitHub number, who
 asked, when, and the note. Until the view is on, no lists are kept for it.
 
-Once it is on, checks from its repositories, and from machines that set `TREECREEPER_REPORT_TO=<name>`, are gathered into one
+Once it is on, checks from its repositories, and from computers that set `TREECREEPER_REPORT_TO=<name>`, are gathered into one
 list of what the organisation's agents run, with a webhook alert when something in it is flagged or changes.
-`python3 treecreeper.py org <name> --open` shows it.
+`uvx treecreeper org <name> --open` shows it.
 
-A machine that reports also sends its name, which is kept with the person's GitHub username. To use the view or report
-from a machine, sign in with `python3 treecreeper.py login --org <name>`. GitHub's answer that you belong counts for 30
+A computer that reports also sends its name, which is kept with the person's GitHub username. To use the view or report
+from a computer, sign in with `uvx treecreeper login --org <name>`. GitHub's answer that you belong counts for 30
 days, then you run it again. Checks from repositories do not need this.
 
-An admin can turn the view off, or withdraw a request, with `python3 treecreeper.py org <name> --disable`. That deletes
+An admin can turn the view off, or withdraw a request, with `uvx treecreeper org <name> --disable`. That deletes
 its lists, history, webhook and the request, and nothing about the view is kept. A request that is still waiting is also
 deleted when the person who made it deletes their account. Copies in backups are deleted after about a month.

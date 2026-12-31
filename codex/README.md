@@ -14,11 +14,11 @@ codex plugin add treecreeper@treecreeper
 It needs `python3` on the path. Then sign in once with GitHub. This command needs [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uvx --from git+https://github.com/treecreeper-dev/check treecreeper login
+uvx treecreeper login
 ```
 
 Without uv, download the client and sign in with that, as shown under
-[On your own machine](https://github.com/treecreeper-dev/check#on-your-own-machine). Start a new Codex session after you
+[On your own computer](https://github.com/treecreeper-dev/check#on-your-own-computer). Start a new Codex session after you
 install the plugin.
 
 ## What it does
