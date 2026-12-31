@@ -11,7 +11,7 @@
 
 In a GitHub Actions job with `permissions: id-token: write` no token is needed: the run proves which repository
 it is. Anywhere else the token is read from TREECREEPER_TOKEN, or from the file ~/.config/treecreeper/token.
-`treecreeper.py login` gets one by signing in with GitHub. Without one, `check` lists what it finds and searches skill
+`treecreeper.py login` gets one by signing in with GitHub, Google or an email address. Without one, `check` lists what it finds and searches skill
 files for risky patterns on this computer, sends nothing and exits with 2. If your company gave you a company key, run `login --key`
 and paste it when asked. The check then runs with no GitHub account.
 
@@ -57,7 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "1.2.5"   # the same as the plugin's; action/package.sh stops if they differ
+__version__ = "1.2.6"   # the same as the plugin's; action/package.sh stops if they differ
 
 # Antigravity keeps a workspace's skills in .agents/skills (.agent/skills before that) and its servers in
 # .agents/mcp_config.json; for a user, both sit under ~/.gemini/config, with plugins in a folder each beside them.
@@ -518,8 +518,9 @@ def _private_write(path: str, text: str):
 
 
 def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
-    """Sign in with GitHub from the terminal. GitHub shows a code to confirm; no password or GitHub token passes
-    through this program, and what is saved here is a Treecreeper token for lookups and the account commands.
+    """Sign in from the terminal. The person enters a code in their browser, on our page or at GitHub, and signs in there
+    with GitHub, Google or an email address. No password or token of theirs passes through this program, and what is saved
+    here is a Treecreeper token for lookups and the account commands. Naming an organisation takes GitHub.
 
     step="begin" shows the code and returns; step="complete" waits up to two minutes for it to be confirmed. An
     agent uses the two steps so the person sees the code before anything waits."""
@@ -534,12 +535,14 @@ def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
         if status != 200:
             print("treecreeper: sign-in could not start: %s" % plain(start.get("error") or status), file=sys.stderr)
             return 1
-        print("Open %s and enter the code %s" % (plain(start["verification_uri"]), plain(start["user_code"])))
-        print("GitHub will ask to share %s." % plain(start.get("asks_for") or "your public profile"))
-        if browser and str(start["verification_uri"]).startswith("https://github.com/"):
+        page = str(start.get("connect") or start["verification_uri"])
+        print("Open %s and enter the code %s" % (plain(page), plain(start["user_code"])), flush=True)
+        print("You can sign in with GitHub, Google or your email address." if start.get("connect") else
+              "GitHub will ask to share %s." % plain(start.get("asks_for") or "your public profile"), flush=True)
+        if browser and page.startswith(("https://github.com/", "https://treecreeper.dev/")):
             try:
                 import webbrowser
-                webbrowser.open(start["verification_uri"])
+                webbrowser.open(page)
             except Exception:
                 pass
         deadline = time.time() + int(start.get("expires_in") or 900)
@@ -559,7 +562,7 @@ def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
             os.remove(os.path.expanduser(PENDING_LOGIN))
         except OSError:
             pass
-        print("Signed in as %s." % plain(done.get("login")))
+        print("Signed in as %s." % plain(done.get("email") or done.get("login")))
         if done.get("org"):
             print("GitHub confirms you are %s of %s." % ("an admin" if done["org"].get("role") == "admin" else "a member",
                                                         plain(done["org"].get("login"))))
@@ -569,7 +572,7 @@ def login(api: str, org=None, browser=True, wait=time.sleep, step=None) -> int:
             print("To check your AI setup now, run: %s" % typed("check --user"))
         return 0
     if step == "complete" and time.time() < start["until"]:
-        print("Still waiting for the code to be confirmed on GitHub.")
+        print("Still waiting for the code to be entered in the browser.")
         return 3
     print("treecreeper: the code expired before it was confirmed; run `%s` again" % typed("login"), file=sys.stderr)
     return 1
@@ -671,7 +674,7 @@ def account(api: str, args) -> int:
         return 0
     if args.command == "logout":
         if args.delete_account:
-            if not confirmed("This deletes your Treecreeper account: your GitHub name and number, your sign-ins, your "
+            if not confirmed("This deletes your Treecreeper account: your name or email address, your sign-ins, your "
                              "memberships, your own account's view, any request you made for an organisation's view that "
                              "is not on yet, the note of what you submitted, and your usage counts.\nWhat you submitted "
                              "stays in the public record. Lists this machine sent to an "
@@ -697,7 +700,7 @@ def account(api: str, args) -> int:
         if company:
             print("Checks run with the company key for %s. No GitHub account is signed in." % plain(me.get("company")))
             return 0
-        print("Signed in as %s." % plain(me.get("login")))
+        print("Signed in as %s." % plain(me.get("email") or me.get("login")))
         for o in me.get("organisations") or []:
             print("  %-30s %-7s %s" % (plain(o["login"]), o["role"],
                                       "requested" if o["plan"] == "requested" else
@@ -823,7 +826,7 @@ def hook_session(api: str, payload: dict, out=None) -> int:
             return 0   # once a day is enough
         save({"asked_to_sign_in": today, "blocked": {}})
         return say("Treecreeper is installed but not signed in, so the skills, plugins and MCP servers in this session "
-                   "were not checked. Run /treecreeper:login once to sign in with GitHub.")
+                   "were not checked. Run /treecreeper:login once to sign in.")
     try:
         skills, servers = gather(base, True)
         rows, record = ask(api, skills, servers, os.environ.get("TREECREEPER_REPORT_TO") or None)
@@ -927,7 +930,7 @@ def call(api: str, path: str, body=None, quiet=False):
         if quiet:
             raise stop
         hint = {401: NO_IDENTITY if IN_ACTIONS and not token else
-                ". Sign in with GitHub first: %s" % typed("login"),
+                ". Sign in first: %s" % typed("login"),
                 429: " (too many requests; wait a minute)"}.get(e.code, "")
         if e.code == 401 and token:
             try:
@@ -1791,7 +1794,7 @@ def _sign_in_step() -> str:
     """How to sign in, for whoever started this server. Claude Code sets CLAUDE_PLUGIN_ROOT for a plugin's own server."""
     root = os.environ.get("CLAUDE_PLUGIN_ROOT")
     if root and os.path.realpath(root) == os.path.dirname(os.path.realpath(__file__)):
-        return "Ask the user to run `/treecreeper:login` once to sign in with GitHub, then try again."
+        return "Ask the user to run `/treecreeper:login` once to sign in, then try again."
     step = "Ask the user to sign in once in a terminal with `uvx treecreeper login`"
     if os.path.basename(sys.argv[0]) == "treecreeper.py":
         step += ", or with `python3 %s login`" % shlex.quote(os.path.realpath(__file__))
@@ -1951,7 +1954,7 @@ COMMANDS = """commands:
   check [folder]     check the skills and MCP servers in a folder; --user adds the ones set up for your account
   approve [folder]   save what is there now as approved, in treecreeper.lock.json
   lookup <name>      history of one MCP server (its address) or skill (owner/repo:folder)
-  login              sign in with GitHub, or with a company key: login --key
+  login              sign in with GitHub, Google or email, or with a company key: login --key
   logout             sign out on this computer
   whoami             show who is signed in
   submit <address>   add your skill repository or MCP server to the public record
@@ -1976,7 +1979,7 @@ def main(argv=None):
     parser.add_argument("--github", action="store_true", help="add GitHub Actions annotations, summary and outputs")
     parser.add_argument("--lock", help="lock file path (default: %s in the target folder)" % LOCK_NAME)
     parser.add_argument("--org", help="with login: also ask GitHub to confirm you belong to this organisation")
-    parser.add_argument("--key", action="store_true", help="with login: use a company key instead of a GitHub account; it is "
+    parser.add_argument("--key", action="store_true", help="with login: use a company key instead of an account; it is "
                         "asked for, or read from standard input")
     parser.add_argument("--no-browser", action="store_true", help="with login: print the address, do not open it")
     parser.add_argument("--begin", action="store_true", help="with login: show the code and return without waiting")
@@ -2068,7 +2071,7 @@ def main(argv=None):
             show_local(skills, servers, args.user)
             print("", flush=True)
         print("Not signed in, so nothing was sent and nothing was compared with the record.\nTo see what has changed and what "
-              "is flagged, sign in with GitHub (free) and run this again:\n\n  %s" % typed("login"), file=sys.stderr)
+              "is flagged, sign in (free) and run this again:\n\n  %s" % typed("login"), file=sys.stderr)
         return 2
     rows, record = ask_and_wait(args.api, skills, servers, args.report_to if args.command == "check" else None,
                                 not args.no_wait)

@@ -154,10 +154,11 @@ python3 treecreeper.py check --user
 Wherever this page says `treecreeper`, type it the way you started it: `uvx treecreeper`, `pipx run treecreeper` or
 `python3 treecreeper.py`.
 
-`login` shows a code to confirm on GitHub. It asks for nothing beyond your public profile, and what it saves is a
-Treecreeper token for looking things up and managing your account. We keep your GitHub username and account number, and for
-each day you use it a count of checks, components and flagged components. A folder in your home folder is named from
-`~`, so your computer's username is not sent.
+`login` shows a code to enter in your browser, where you sign in with GitHub, Google or your email address. GitHub is
+asked for nothing beyond your public profile. What `login` saves is a Treecreeper token for looking things up and managing
+your account. We keep your GitHub username and account number, or your email address and Google's identifier for your
+account if you use one of those. For each day you use it we keep a count of checks, components and flagged components. A
+folder in your home folder is named from `~`, so your computer's username is not sent.
 
 To delete your account and those counts, run `treecreeper logout --delete-account`.
 

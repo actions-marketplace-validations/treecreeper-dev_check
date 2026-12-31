@@ -11,7 +11,7 @@ plus the skills, plugins and servers set up for your own account, which no repos
 /treecreeper:login
 ```
 
-It needs `python3` on the path. Sign-in is with GitHub: you confirm a short code in the browser, and what is saved
+It needs `python3` on the path. To sign in, enter the short code in your browser with GitHub, Google or your email address. What is saved
 on your computer is a Treecreeper token for looking things up and managing your account.
 
 ## What it does
@@ -68,7 +68,8 @@ A folder in your home folder is named from `~`, so your computer's username is n
 
 File contents, arguments, environment values and your prompts are not sent.
 
-Signing in keeps your GitHub username and account number, and any organisation you asked it to confirm. For each day
+Signing in keeps your GitHub username and account number, or your email address and Google's identifier for your account if
+you use one of those, and any organisation you asked GitHub to confirm. For each day
 you use it we keep how many checks ran, how many components they covered and how many were flagged. The component list
 itself is not kept unless you report to an organisation. Then the list and this machine's name are kept for the
 organisation's view with your GitHub username. A scheduled job deletes a list that has not arrived for 30 days, and

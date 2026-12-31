@@ -11,7 +11,7 @@ codex plugin marketplace add treecreeper-dev/check
 codex plugin add treecreeper@treecreeper
 ```
 
-It needs `python3` on the path. Then sign in once with GitHub. This command needs [uv](https://docs.astral.sh/uv/):
+It needs `python3` on the path. Then sign in once, with GitHub, Google or your email address. This command needs [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uvx treecreeper login
