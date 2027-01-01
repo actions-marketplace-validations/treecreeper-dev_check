@@ -31,8 +31,8 @@ server or package. `check_project` checks a project folder. Both only read. They
 lock file. Until you sign in, a call to either returns an error and sends nothing.
 
 `check_project` reads skill folders such as `.agents/skills` and `.codex/skills`, and the MCP files listed under
-[What it looks at](https://github.com/treecreeper-dev/check#what-it-looks-at). It does not read MCP servers set up in
-Codex's own `config.toml`. Ask Codex to look those up one at a time.
+[What it looks at](https://github.com/treecreeper-dev/check#what-it-looks-at), including the project's
+`.codex/config.toml`. With `include_user_setup` it also reads `~/.codex/config.toml`.
 
 A component with no flag is not proven safe. The record can miss things.
 

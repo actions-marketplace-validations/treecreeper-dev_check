@@ -17,7 +17,8 @@ and paste it when asked. The check then runs with no GitHub account.
 
 Options: --api URL (or TREECREEPER_API; default https://api.treecreeper.dev), --json, --strict, --user, --lock FILE,
 --no-wait (do not wait for components the record is reading for the first time; the wait is a minute at most),
---github (annotations, summary and outputs for a GitHub Actions run)
+--github (annotations, summary and outputs for a GitHub Actions run), --sarif FILE (also write what fails or warns as
+SARIF 2.1.0), --pre-commit (for the pre-commit hook: pass when not signed in or when the record cannot be reached)
 
 What leaves this machine: the names of skills and plugins, file paths inside each skill folder with their
 git-style content hashes, package names and versions, and server addresses with sign-in details, query strings,
@@ -57,14 +58,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "1.2.6"   # the same as the plugin's; action/package.sh stops if they differ
+__version__ = "1.2.7"   # the same as the plugin's; action/package.sh stops if they differ
 
 # Antigravity keeps a workspace's skills in .agents/skills (.agent/skills before that) and its servers in
 # .agents/mcp_config.json; for a user, both sit under ~/.gemini/config, with plugins in a folder each beside them.
 SKILL_ROOTS = [".claude/skills", ".agents/skills", ".agent/skills", ".cursor/skills", ".codex/skills",
                ".github/skills", ".opencode/skills", ".gemini/skills", ".kiro/skills", "skills"]
 MCP_FILES = [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".agents/mcp_config.json",
-             ".gemini/settings.json", ".kiro/settings/mcp.json", ".claude/settings.json", ".claude/settings.local.json"]
+             ".gemini/settings.json", ".kiro/settings/mcp.json", ".claude/settings.json", ".claude/settings.local.json",
+             ".codex/config.toml", "opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"]
 USER_SKILL_ROOTS = ["~/.claude/skills", "~/.agents/skills", "~/.codex/skills", "~/.cursor/skills",
                     "~/.gemini/config/skills", "~/.gemini/skills", "~/.gemini/antigravity/skills",
                     "~/.gemini/antigravity-cli/skills", "~/.gemini/config/plugins", "~/.kiro/skills", "~/.copilot/skills"]
@@ -72,6 +74,7 @@ USER_SKILL_ROOTS = ["~/.claude/skills", "~/.agents/skills", "~/.codex/skills", "
 USER_MCP_FILES = ["~/.claude.json", "~/.cursor/mcp.json", "~/.gemini/settings.json",
                   "~/.gemini/config/mcp_config.json", "~/.gemini/antigravity/mcp_config.json",
                   "~/.gemini/config/plugins/*/mcp_config.json", "~/.kiro/settings/mcp.json", "~/.copilot/mcp-config.json",
+                  "~/.codex/config.toml", "~/.config/opencode/opencode.json", "~/.config/opencode/opencode.jsonc",
                   "~/Library/Application Support/Claude/claude_desktop_config.json"]
 IGNORED = {".DS_Store", "Thumbs.db", ".git", "__pycache__", "node_modules", ".venv"}
 SETTINGS_FILES = [".claude/settings.json", ".claude/settings.local.json"]
@@ -84,12 +87,13 @@ MAX_FILES = 3000
 LOCK_NAME = "treecreeper.lock.json"
 FAIL = {"flagged", "changed_since_approval", "not_approved", "local_patterns"}
 STRICT = {"unknown", "modified", "behind", "unreviewed", "removed_from_registry", "not_watched", "no_tool_list",
-          "version_not_read"}
+          "version_not_read", "file_not_read"}
 WORDS = {
     "ok": "ok", "flagged": "FLAGGED", "changed_since_approval": "CHANGED", "not_approved": "NEW",
     "behind": "behind", "modified": "modified", "unknown": "unknown", "unreviewed": "unreviewed",
     "removed_from_registry": "removed", "not_watched": "not watched", "no_tool_list": "no tool list",
     "local": "local", "local_patterns": "PATTERNS", "version_not_read": "not read",
+    "file_not_read": "not read",
 }
 
 
@@ -378,6 +382,163 @@ def installed_plugins():
     return skills, servers, names
 
 
+TOML_STRINGS = ((r'''"""\n?((?:[^"\\\x00-\x08\x0b-\x1f\x7f]|\\[\s\S]|"(?!""))*"{0,2})"""''', True),
+                (r"""'''\n?((?:[^'\x00-\x08\x0b-\x1f\x7f]|'(?!''))*'{0,2})'''""", False),
+                (r'"((?:[^"\\\x00-\x08\x0a-\x1f\x7f]|\\.)*)"', True),
+                (r"'([^'\x00-\x08\x0a-\x1f\x7f]*)'", False))   # (pattern, whether \ escapes work in it)
+TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+TOML_CLOCK = r"\d\d:\d\d:\d\d(?:\.\d+)?"
+TOML_OTHER = (r"(?:\d{4}-\d\d-\d\d(?:[Tt ]" + TOML_CLOCK + r"(?:[Zz]|[+-]\d\d:\d\d)?)?|" + TOML_CLOCK +
+              r"|0x[0-9A-Fa-f](?:_?[0-9A-Fa-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|[+-]?(?:inf|nan|"
+              r"(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?))(?![\w.:+-])")
+TOML_GAP = r"(?:[ \t\n]|#[^\n\x00-\x08\x0b-\x1f\x7f]*)*"
+
+
+def small_toml(text: str) -> dict:
+    """A TOML 1.0 document as a dict, for Python before 3.11, which has no tomllib. The whole file is read, because a
+    [table] inside a string or a comment is not a table. Numbers and dates come back as None: nothing here uses one.
+    Anything it does not recognise is a ValueError that names the line, never a guess."""
+    at, top = 0, {}
+    closed, headed = set(), set()   # ids of the arrays and tables written inline, and of the tables with a [header] of their own
+
+    def fail():
+        raise ValueError("line %d" % (text.count("\n", 0, at) + 1))
+
+    def take(pattern):
+        nonlocal at
+        m = re.compile(pattern).match(text, at)
+        at = m.end() if m else at
+        return m
+
+    def need(pattern):
+        return take(pattern) or fail()
+
+    def unescape(m):
+        code = m.group(1)
+        if code[0] in "uU" and len(code) > 1:
+            n = int(code[1:], 16)
+            return chr(n) if n < 0xD800 or 0xDFFF < n < 0x110000 else fail()
+        return "" if code[0] in " \t\n" and "\n" in code else TOML_ESCAPES.get(code) or fail()
+
+    def string(patterns):
+        for pattern, escapes in patterns:
+            m = take(pattern)
+            if m:
+                return re.sub(r"\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[ \t]*\n[ \t\n]*|[\s\S])", unescape, m.group(1)) if escapes else m.group(1)
+        return None
+
+    def key():
+        parts = []
+        while True:
+            take(r"[ \t]*")
+            bare = take(r"[A-Za-z0-9_-]+")
+            part = bare.group() if bare else string(TOML_STRINGS[2:])
+            parts.append(fail() if part is None else part)
+            take(r"[ \t]*")
+            if not take(r"\."):
+                return parts
+
+    def value():
+        if take(r"\["):
+            items = []
+            while take(TOML_GAP) and not take(r"\]"):
+                items.append(value())
+                take(TOML_GAP)
+                if not take(","):
+                    need(r"\]")
+                    break
+            closed.add(id(items))
+            return items
+        if take(r"\{"):
+            table = {}
+            if not take(r"[ \t]*\}"):
+                pair(table)
+                while not take(r"[ \t]*\}"):
+                    need(r"[ \t]*,")
+                    pair(table)
+            closed.add(id(table))
+            return table
+        said = string(TOML_STRINGS)
+        if said is not None:
+            return said
+        flag = take(r"(true|false)(?![\w.:+-])")
+        return flag.group(1) == "true" if flag else need(TOML_OTHER) and None
+
+    def pair(table):
+        *path, last = key()
+        for part in path:
+            table = table.setdefault(part, {})
+            if not isinstance(table, dict) or id(table) in closed:
+                fail()
+        need(r"=[ \t]*")
+        if last in table:
+            fail()
+        table[last] = value()
+
+    here = top
+    while take(TOML_GAP) and at < len(text):
+        many = take(r"\[\[")
+        if many or take(r"\["):
+            *path, last = key()
+            need(r"\]\]" if many else r"\]")
+            here = top
+            for part in path:
+                here = here.setdefault(part, {})
+                if isinstance(here, list) and here and id(here) not in closed:   # tables of the same name: the latest
+                    here = here[-1]
+                if not isinstance(here, dict) or id(here) in closed:
+                    fail()
+            if many:
+                rows = here.setdefault(last, [])
+                if not isinstance(rows, list) or id(rows) in closed:
+                    fail()
+                rows.append({})
+                here = rows[-1]
+            else:
+                here = here.setdefault(last, {})
+                if not isinstance(here, dict) or id(here) in closed or id(here) in headed:
+                    fail()
+                headed.add(id(here))
+        else:
+            pair(here)
+        need(r"[ \t]*(?:#[^\n\x00-\x08\x0b-\x1f\x7f]*)?(?:\n|\Z)")
+    return top
+
+
+def read_codex(text: str) -> dict:
+    """The [mcp_servers.<name>] tables of Codex's config.toml, in the shape the JSON files have."""
+    try:
+        from tomllib import loads
+    except ImportError:
+        loads = small_toml
+    servers = loads(text).get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("mcp_servers is not a table")
+    return {"mcpServers": servers}
+
+
+def read_loose(text: str):
+    """JSON that may hold comments and trailing commas, which VS Code and OpenCode both allow in their files."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        text = re.sub(r'("(?:[^"\\\n]|\\.)*"?)|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)', lambda m: m.group(1) or " ", text)
+        return json.loads(re.sub(r'("(?:[^"\\\n]|\\.)*"?)|,(?=\s*[}\]])', lambda m: m.group(1) or "", text))
+
+
+def read_opencode(text: str) -> dict:
+    """The servers in an opencode.json or opencode.jsonc. OpenCode 2 keeps them in mcp.servers. Before that they sat in
+    mcp itself, and that form still works."""
+    doc = read_loose(text)
+    if not isinstance(doc, dict):
+        raise ValueError("not an object")
+    mcp = doc["mcp"] if isinstance(doc.get("mcp"), dict) else {}
+    return {"mcpServers": {k: v for k, v in mcp.items() if k != "servers"}, "servers": mcp.get("servers")}
+
+
+READERS = {"config.toml": read_codex, "opencode.json": read_opencode, "opencode.jsonc": read_opencode}
+
+
 def find_servers(base: str, files) -> list:
     found = {}
     names = []
@@ -390,40 +551,53 @@ def find_servers(base: str, files) -> list:
             names.append((name, os.path.expanduser(name) if name.startswith("~") else os.path.join(base, name)))
     for name, path in names:
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
+            with open(path, encoding="utf-8-sig") as f:
+                text = f.read()
+            data = READERS.get(os.path.basename(path), read_loose)(text) if text.strip() else {}
+        except (OSError, ValueError, RecursionError) as e:
+            if os.path.lexists(path):   # say so: a file nobody could read is not a file with no servers
+                line = re.search(r"\bline \d+", str(e)) if isinstance(e, ValueError) else None   # the rest may quote the file
+                found["unread:" + name] = {"id": "unread:" + name, "label": name, "from": name, "path": path, "unread":
+                                           "this file could not be read%s, so the MCP servers in it were not checked" % (
+                                               " (%s)" % line.group() if line else "")}
             continue
         if not isinstance(data, dict):
             continue
-        servers = {}
-        for key in ("mcpServers", "servers"):
-            if isinstance(data.get(key), dict):
-                servers.update(data[key])
-        if isinstance(data.get("mcp"), dict) and isinstance(data["mcp"].get("servers"), dict):
-            servers.update(data["mcp"]["servers"])
-        for label, conf in servers.items():
+        servers = []   # pairs, so that two servers with one name in two parts of a file are both checked
+        for part in (data.get("mcpServers"), data.get("servers"), data["mcp"].get("servers") if isinstance(data.get("mcp"), dict) else None):
+            servers += part.items() if isinstance(part, dict) else []
+        for label, conf in servers:
             if not isinstance(conf, dict):
                 continue
             url = next((conf[k] for k in ("url", "serverUrl", "httpUrl") if isinstance(conf.get(k), str)), None)
-            args = [a for a in conf.get("args") or [] if isinstance(a, str)]
-            if not url and "mcp-remote" in " ".join([str(conf.get("command"))] + args):
+            command, args = conf.get("command"), conf.get("args")
+            if isinstance(command, list):   # OpenCode keeps the program and its arguments in one list
+                command, args = (command or [None])[0], command[1:]
+            args = [a for a in args if isinstance(a, str)] if isinstance(args, list) else []
+            env = next((conf[k] for k in ("env", "environment") if isinstance(conf.get(k), dict)), None)
+            if not url and "mcp-remote" in " ".join([str(command)] + args):
                 url = next((a for a in args if a.startswith(("http://", "https://"))), None)
             if url and url.startswith(("http://", "https://")):
-                clean, stripped = clean_url(url)
+                try:
+                    clean, stripped = clean_url(url)
+                except ValueError:   # such as a host or port that is still a placeholder; it may hold a key, so it is not shown
+                    pid = "unread:%s:%s" % (name, label)
+                    found[pid] = {"id": pid, "label": label, "from": name, "path": path, "unread":
+                                  "its address is not a complete web address, so it was not checked"}
+                    continue
                 found.setdefault("server:" + clean, {"id": "server:" + clean, "label": label, "url": clean,
                                                     "from": name, "path": path, "stripped": stripped})
-            elif conf.get("command") and package_of(conf["command"], args, conf.get("env") if isinstance(conf.get("env"), dict) else None):
+            elif command and package_of(command, args, env):
                 # Only the package's name and version are kept and sent. Every other argument stays here.
-                eco, pname, version = package_of(conf["command"], args, conf.get("env") if isinstance(conf.get("env"), dict) else None)
+                eco, pname, version = package_of(command, args, env)
                 pid = "package:%s:%s" % (eco, pname)
                 found.setdefault(pid, {"id": pid, "label": label, "from": name, "path": path,
                                        "package": {"ecosystem": eco, "name": pname, "version": version}})
-            elif conf.get("command"):
+            elif command:
                 # Only the program and the first plain argument are kept, for display. Nothing here is sent.
                 first = next((a for a in args if not a.startswith("-")), "")
                 found.setdefault("local:" + label, {"id": "local:" + label, "label": label, "from": name, "path": path,
-                                                    "local": ("%s %s" % (os.path.basename(str(conf["command"])), first)).strip()})
+                                                    "local": ("%s %s" % (os.path.basename(str(command)), first)).strip()})
     return sorted(found.values(), key=lambda s: s["id"])
 
 
@@ -470,6 +644,8 @@ def typed(args: str) -> str:
         return "uvx treecreeper " + args
     if "/pipx/" in where and "/venvs/" not in where:
         return "pipx run treecreeper " + args
+    if "/py_env-" in where:   # pre-commit keeps its copy in a folder that is on nobody's path
+        return "%s %s" % (shlex.quote(started), args)
     return "treecreeper " + args
 
 
@@ -1113,6 +1289,9 @@ def ask(api: str, skills, servers, report_to=None, quiet=False):
         elif "package" in s:
             rows.append(dict(by_id.get(s["id"], {"status": "unknown", "note": "the record did not answer for this package"}),
                              id=s["id"], kind="package", label=s["label"], path=s["path"], package=s["package"]))
+        elif "unread" in s:
+            rows.append({"id": s["id"], "kind": "local", "label": s["label"], "status": "file_not_read", "path": s["path"],
+                         "what": "config", "note": s["unread"]})
         else:
             rows.append({"id": s["id"], "kind": "local", "label": s["label"], "status": "local", "path": s["path"],
                          "note": "runs a local command (%s) that is not a public npm or PyPI package, so there is "
@@ -1458,6 +1637,9 @@ def show_local(skills, servers, user):
             text = "risky pattern(s) in its files; read them"
         rows.append(("warning" if found else "found", s.get("what") or "skill", s["label"] if "label" in s else s["name"], text, found))
     for s in servers:
+        if "unread" in s:
+            rows.append(("not read", "config", s["label"], s["unread"], []))
+            continue
         p = s.get("package") or {}
         kind = "package" if p else "server" if "url" in s else s.get("kind") or s.get("what") or "server"
         text = s.get("url") or "%s %s %s" % (p.get("ecosystem"), p.get("name"), p.get("version") or "(newest)") if p or "url" in s else "runs on this computer"
@@ -1469,7 +1651,7 @@ def show_local(skills, servers, user):
         print("%-12s %-7s %-*s  %s" % (state, kind, width, plain(label), plain(text)))
         for f in found[:4]:
             print("%-12s        - %s (severity %s) %s:%s  %s" % ("", f["rule"], f["severity"], plain(f["file"]), f["line"], plain(f["excerpt"])[:140]))
-    print("\n%d component(s) found." % len(rows))
+    print("\n%d component(s) found." % sum(1 for r in rows if r[0] != "not read"))
     if any(r[4] for r in rows):
         print("A pattern is a reason to read the file, not proof of harm. A skill about security often matches its own examples.")
     if not rules:
@@ -1564,6 +1746,60 @@ def github_approval(lock_path, approved, flagged):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write("lock-file=%s\nresult=%s\nfailing=%d\ncomponents=%d\n" % (
                 lock_path.replace("\n", " "), "fail" if flagged else "pass", len(flagged), approved + len(flagged)))
+
+
+# One result a component. The ids stay as they are: GitHub tells a known alert from a new one by them.
+SARIF_RULES = {
+    "flagged": ("Flagged component", "The record holds a review that judged this component suspicious or malicious, or an "
+                "advisory that lists it as malicious.", "Read what the review quotes before you use the component again."),
+    "changed": ("Changed since approval", "The component is not what the lock file approved.",
+                "Read the difference. To accept it, run `treecreeper approve` and commit the lock file."),
+    "new": ("Not approved yet", "The component is not in the lock file.",
+            "Read the component. To accept it, run `treecreeper approve` and commit the lock file."),
+    "pattern": ("Risky pattern in a skill file", "A pattern rule matched a file of a skill that is not identical to a recorded "
+                "version.", "A pattern is a reason to read the file, not proof of harm. Read the lines named."),
+    "strict": ("Not confirmed by the record", "With --strict, a component also fails when it is unknown, modified, behind, not "
+               "reviewed or could not be read.", "Read the component, or run the check without --strict."),
+}
+SARIF_RULE = {"flagged": "flagged", "changed_since_approval": "changed", "not_approved": "new", "local_patterns": "pattern"}
+
+
+def write_sarif(path: str, rows, failing, base: str):
+    """What fails or warns, as SARIF 2.1.0 for code scanning. It names files and lines and quotes nothing from them."""
+    results = []
+    # GitHub reads paths from the top of the repository, which is not always the folder checked.
+    root = os.environ.get("GITHUB_WORKSPACE")
+    inside = os.path.relpath(os.path.realpath(base), os.path.realpath(root)).replace(os.sep, "/") + "/" if root else "./"
+    inside = "" if inside == "./" or inside.startswith("../") else inside
+    for r in sorted(rows, key=_order):
+        if r["status"] not in failing and not r.get("warning"):
+            continue
+        rule = SARIF_RULE.get(r.get("warning") or r["status"], "strict")
+        text, where, line = "%s %s: %s" % (r.get("what") or r["kind"], plain(r["label"]), one_line(r)), r["path"], 1
+        if rule == "pattern":
+            hits = [h for h in r["local_new"] if h["rule"] in r["unaccepted"]]
+            where, line = os.path.join(r["folder"], hits[0]["file"]), hits[0]["line"]
+            text += ". Found: " + ", ".join("%s (%s:%s)" % (h["rule"], plain(h["file"]), h["line"]) for h in hits[:6])
+        result = {"ruleId": rule, "ruleIndex": list(SARIF_RULES).index(rule), "level": "error" if r["status"] in failing else "warning",
+                  "message": {"text": text.replace("](", "] (")},   # "[words](address)" would be shown as a link
+                  # Ours, because GitHub would make one from the line, and two servers in one file share a line here.
+                  "partialFingerprints": {"primaryLocationLineHash": hashlib.sha256(("%s %s" % (rule, r["id"])).encode("utf-8", "replace")).hexdigest()[:32]}}
+        where = os.path.relpath(where, base).replace(os.sep, "/")
+        if not where.startswith("../"):   # what is set up for the user is outside the folder, and its full path holds the username
+            result["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": urllib.parse.quote(os.fsencode(inside + where))},
+                                                         "region": {"startLine": line}}}]
+        results.append(result)
+    rules = [{"id": k, "name": name, "shortDescription": {"text": name}, "fullDescription": {"text": about}, "help": {"text": todo},
+              "defaultConfiguration": {"level": "error"}} for k, (name, about, todo) in SARIF_RULES.items()]
+    doc = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{
+        "tool": {"driver": {"name": "Treecreeper", "version": __version__, "informationUri": "https://treecreeper.dev", "rules": rules}},
+        "results": results}]}
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1)
+            f.write("\n")
+    except OSError as e:   # the check itself ran, so its result stands
+        print("treecreeper: the SARIF file %s could not be written (%s)" % (plain(path), type(e).__name__), file=sys.stderr)
 
 
 # ---------------------------------------------------------------- MCP server (`treecreeper mcp`)
@@ -1963,6 +2199,7 @@ COMMANDS = """commands:
 
 
 def main(argv=None):
+    global TIMEOUT
     parser = argparse.ArgumentParser(prog="treecreeper", usage="treecreeper <command> [options]", epilog=COMMANDS,
                                      description="Check the skills and MCP servers you use, and see when one changes.",
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1977,6 +2214,9 @@ def main(argv=None):
                         help="do not wait (a minute at most) for components the record is reading for the first time")
     parser.add_argument("--user", action="store_true", help="include skills and servers set up for your user account")
     parser.add_argument("--github", action="store_true", help="add GitHub Actions annotations, summary and outputs")
+    parser.add_argument("--sarif", metavar="FILE", help="with check: also write what fails or warns to this file, as SARIF 2.1.0")
+    parser.add_argument("--pre-commit", action="store_true", help="with check, for the pre-commit hook: do not stop a commit when "
+                        "you are not signed in or the record cannot be reached, and do not wait for first reads")
     parser.add_argument("--lock", help="lock file path (default: %s in the target folder)" % LOCK_NAME)
     parser.add_argument("--org", help="with login: also ask GitHub to confirm you belong to this organisation")
     parser.add_argument("--key", action="store_true", help="with login: use a company key instead of an account; it is "
@@ -2005,6 +2245,8 @@ def main(argv=None):
         parser.error("--delete-account goes with logout, and --disable with org")
     if args.note is not None and not (args.command == "org" and args.enable):
         parser.error("--note goes with org and --enable")
+    if (args.sarif is not None or args.pre_commit) and args.command != "check":
+        parser.error("--sarif and --pre-commit go with check")
     if args.key and (args.command != "login" or args.org or args.begin or args.complete):
         parser.error("--key goes with login, without --org, --begin or --complete")
     if args.key and args.target != ".":
@@ -2072,9 +2314,17 @@ def main(argv=None):
             print("", flush=True)
         print("Not signed in, so nothing was sent and nothing was compared with the record.\nTo see what has changed and what "
               "is flagged, sign in (free) and run this again:\n\n  %s" % typed("login"), file=sys.stderr)
-        return 2
-    rows, record = ask_and_wait(args.api, skills, servers, args.report_to if args.command == "check" else None,
-                                not args.no_wait)
+        return 0 if args.pre_commit else 2
+    if args.pre_commit:
+        TIMEOUT = 20   # someone is waiting for their commit
+    try:
+        rows, record = ask_and_wait(args.api, skills, servers, args.report_to if args.command == "check" else None,
+                                    not args.no_wait and not args.pre_commit)
+    except SystemExit:   # call() has said why
+        if not args.pre_commit:
+            raise
+        print("treecreeper: nothing was checked. The commit is not stopped for that", file=sys.stderr)
+        return 0
     rules = load_rules()
     if rules:
         add_local_findings(rules, skills, rows)
@@ -2110,6 +2360,8 @@ def main(argv=None):
     missing = apply_lock(rows, approved, base) if approved is not None else []
     apply_local(rows, approved, warn=approved is None and not args.strict)
     failing = FAIL | (STRICT if args.strict else set())
+    if args.sarif is not None:
+        write_sarif(args.sarif, rows, failing, base)
     if args.json:
         print(json.dumps({"components": rows, "no_longer_present": missing, "record": record}, indent=1, ensure_ascii=False))
     elif args.github:

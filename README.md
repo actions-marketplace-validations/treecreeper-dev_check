@@ -6,6 +6,17 @@ approved it, or is new.
 
 There is no account to create and no token to store.
 
+## What runs where
+
+**On your computer or the runner:** the two Python files in this repository find the skills, plugins and MCP servers, and
+search skill files with pattern rules. On your own computer this part works without signing in, and sends nothing.
+
+**On our server:** the change history, the comparison with the record and the model review of changes. The check sends the
+list under [What is sent](#what-is-sent) and gets the answer back. This part needs a sign-in on your computer, or GitHub's
+identity token in CI.
+
+A run in CI always uses both. With no identity token and no API token, it stops with an error.
+
 ## Add it
 
 Save this as `.github/workflows/agent-components.yml`:
@@ -50,13 +61,17 @@ repository.
   `.github/skills`, `.opencode/skills`, `.gemini/skills`, `.kiro/skills` and `skills`.
 - Remote MCP servers named in `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`,
   `.agents/mcp_config.json`, `.gemini/settings.json`, `.kiro/settings/mcp.json`, `.claude/settings.json` and `.claude/settings.local.json`.
+- MCP servers in Codex's `.codex/config.toml`, and in OpenCode's `opencode.json` or `opencode.jsonc`, at the root or in
+  `.opencode`. If any of these files cannot be read, the run lists it as `not read`.
 - That covers Claude Code, Cursor, VS Code, Codex, OpenCode, Gemini CLI, Antigravity and Kiro. On your own computer,
-  `--user` adds what is set up for your account, such as Antigravity's `~/.gemini/config/mcp_config.json`, its
-  `~/.gemini/config/skills` and its installed plugins.
+  `--user` adds what is set up for your account, such as `~/.codex/config.toml`, `~/.config/opencode/opencode.json`,
+  Antigravity's `~/.gemini/config/mcp_config.json`, its `~/.gemini/config/skills` and its installed plugins.
 - Servers started with `npx`, `uvx`, `pipx run` and the like. The check works out which npm or PyPI package the
   command runs and looks that up: new versions, a new install script, a changed publisher, a known-malicious
   listing.
 - Claude Code plugins enabled in `.claude/settings.json`, with their hooks, commands and bundled servers.
+
+A server that is turned off in its file is checked like the others.
 
 For each one the run prints a line: whether the record has seen it, whether it changed, and what a review of the
 change said. A skill you have edited is not in the record, so it is searched on the runner with the same pattern
@@ -83,8 +98,9 @@ A lock file that is damaged stops the check with an error.
 | --- | --- | --- |
 | `path` | `.` | Folder to check, relative to the repository. |
 | `approve` | `false` | Print a lock file in the run summary and skip the check. Nothing in the repository is changed. |
-| `strict` | `false` | Also fail on components that are unknown, modified, behind or not yet reviewed. |
+| `strict` | `false` | Also fail on components that are unknown, modified, behind, not yet reviewed or not read. |
 | `lock-file` | `treecreeper.lock.json` in `path` | Where the lock file is. |
+| `sarif-file` | none | Also write what fails or warns to this file, for [code scanning](#github-code-scanning). |
 | `token` | none | An API token, if you were given one. Not needed with `id-token: write`. |
 | `api-url` | `https://api.treecreeper.dev` | Address of the lookup API. |
 
@@ -96,6 +112,38 @@ A lock file that is damaged stops the check with an error.
 | `failing` | Number of components that failed |
 | `components` | Number of components found |
 | `lock-file` | With `approve`, the path of the proposed lock file on the runner |
+
+## GitHub code scanning
+
+With `sarif-file` set, the check also writes what fails or warns as a SARIF 2.1.0 file. Upload it and each finding becomes
+a code scanning alert. In the workflow above, add `security-events: write` to `permissions` and replace the last step with
+these two:
+
+```yaml
+      - uses: treecreeper-dev/check@v1
+        with:
+          approve: ${{ inputs.approve }}
+          sarif-file: treecreeper.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('treecreeper.sarif') != '' }}
+        with:
+          sarif_file: treecreeper.sarif
+          category: treecreeper
+```
+
+The `if` line uploads the file when the check fails, and skips the upload when there is no file because the check could not
+run. The job passes or fails as it did before.
+
+Code scanning is free for public repositories. A private repository needs GitHub Code Security, and `actions: read` in
+`permissions`.
+
+Each result is one component. The rules are `flagged`, `changed`, `new`, `pattern` and, with `strict`, `strict`. A risky
+pattern points at its line. Anything else points at the top of the skill's `SKILL.md` or of the file that names the server.
+Paths start at the top of the repository, also when `path` names a folder inside it. The file holds the text
+the run prints for each component, without the matched lines.
+
+`treecreeper check --sarif FILE` writes the same file on your computer. Anything outside the folder checked, which `--user`
+adds, is in it without a location.
 
 ## What is sent
 
@@ -166,6 +214,31 @@ A company that would rather not use GitHub accounts can ask for a company key by
 computer then runs `treecreeper login --key` once, and we keep the daily counts for the key and nothing about the
 person or the computer.
 
+## With pre-commit
+
+The check can run before a commit with [pre-commit](https://pre-commit.com). Add this to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/treecreeper-dev/check
+    rev: ""  # `pre-commit autoupdate` fills in the newest release
+    hooks:
+      - id: treecreeper
+```
+
+```bash
+pre-commit autoupdate --repo https://github.com/treecreeper-dev/check
+```
+
+It runs when a commit touches a skill, one of the files listed under [What it looks at](#what-it-looks-at) or the lock file.
+It then checks the whole repository and stops the commit for the same reasons the check fails in CI. A damaged lock file
+stops it too.
+
+It does not stop a commit because you are offline, the record does not answer or you are not signed in. It says that
+nothing was compared, and the commit goes ahead. Not signed in, it still lists the components and searches skill files for
+risky patterns, as warnings. So keep the check in CI as well. To compare with the record, sign in once with
+`uvx treecreeper login`. For the stricter check, add `args: [--strict]` under the hook.
+
 ## In Claude Code
 
 The plugin in [`plugin/`](https://github.com/treecreeper-dev/check/tree/main/plugin) runs the same check
@@ -202,8 +275,7 @@ codex plugin marketplace add treecreeper-dev/check
 codex plugin add treecreeper@treecreeper
 ```
 
-It needs `python3` on the path. Sign in once with `uvx treecreeper login`. The check does not
-read MCP servers set up in Codex's own `config.toml`.
+It needs `python3` on the path. Sign in once with `uvx treecreeper login`.
 
 ## MCP server
 

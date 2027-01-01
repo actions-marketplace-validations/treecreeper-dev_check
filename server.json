@@ -3,7 +3,7 @@
   "name": "dev.treecreeper/treecreeper",
   "title": "Treecreeper",
   "description": "Change history of public agent skills and MCP servers, and a check of the ones your project uses",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "websiteUrl": "https://treecreeper.dev",
   "repository": {
     "url": "https://github.com/treecreeper-dev/check",
@@ -28,7 +28,7 @@
     {
       "registryType": "pypi",
       "identifier": "treecreeper",
-      "version": "1.2.6",
+      "version": "1.2.7",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
